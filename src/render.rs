@@ -85,6 +85,19 @@ pub fn repo_answer(repo: &Repo, json: bool) -> (String, &'static str) {
     (body, MARKDOWN)
 }
 
+/// Where the link under a README's card leads a repository the list does not hold.
+pub const HOME: &str = "https://risingrepos.com/";
+
+/// Where the link under a README's card leads: the board day of the repository's best rank, with its row opened by
+/// the board's `?open=` (rising-repos-site#238, #333). The name is the list's own, whatever case the link asked in.
+pub fn go_address(full_name: &str, day: &str) -> String {
+    let named = match full_name.split_once('/') {
+        Some((owner, name)) => format!("{}/{}", encode(owner), encode(name)),
+        None => encode(full_name),
+    };
+    format!("{SITE}/days/{day}/?open={named}")
+}
+
 /// The lines for an address under /api/ that the service does not know.
 pub fn not_found() -> String {
     format!(
@@ -361,6 +374,16 @@ mod tests {
         let body = not_loaded();
         assert!(body.starts_with("The list of repositories is not loaded yet"), "{body}");
         assert!(body.contains("https://risingrepos.com/latest.md"), "{body}");
+    }
+
+    #[test]
+    fn the_link_leads_to_the_board_day_of_the_best_rank_with_its_row_opened() {
+        assert_eq!(go_address("pallets/flask", "2026-08-03"), "https://risingrepos.com/days/2026-08-03/?open=pallets/flask");
+    }
+
+    #[test]
+    fn the_link_keeps_the_lists_own_spelling() {
+        assert_eq!(go_address("pdf-labs/PDF-Kit", "2026-11-26"), "https://risingrepos.com/days/2026-11-26/?open=pdf-labs/PDF-Kit");
     }
 
     #[test]

@@ -1,8 +1,8 @@
 # rising-repos-api
 
 The query service of [risingrepos.com](https://risingrepos.com): a Cloudflare Worker, written in Rust, that answers a
-visiting agent's search across every repository that has been on a Rising Repos board. A visiting agent is a program,
-usually driven by a language model, that reads the site on a person's behalf.
+visiting agent's search across every repository that has been on a Rising Repos board, and draws a repository's README
+card. A visiting agent is a program, usually driven by a language model, that reads the site on a person's behalf.
 
 **Not live yet.** It is being built from [the plan](docs/plans/2026-11-27-query-service.md) for #1, and goes live
 once its deploy has the owner's Cloudflare token. Its design is settled in the planning of
@@ -14,6 +14,14 @@ once its deploy has the owner's Cloudflare token. Its design is settled in the p
   ([rising-repos-site#174](https://github.com/AndrewGodlewsky/rising-repos-site/issues/174));
 - why it is a repository of its own, how it gets its list, and how it is pinned, tested, and deployed
   ([rising-repos-site#175](https://github.com/AndrewGodlewsky/rising-repos-site/issues/175)).
+
+It also answers a README's card, which an owner pastes into their repository's README
+([rising-repos-site#333](https://github.com/AndrewGodlewsky/rising-repos-site/issues/333)):
+
+- `/api/badge/<owner>/<name>`: the card, an SVG of the best rank the repository has reached on any board and the board
+  day it first reached it, or 404 for a repository on no board;
+- `/api/go/<owner>/<name>`: the link under the card, a 302 to `/days/<board day>/?open=<owner>/<name>`, that board
+  day's page with the repository's row opened, or to the site's root for a repository on no board.
 
 ## Why a repository of its own
 

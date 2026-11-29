@@ -14,6 +14,7 @@ use std::time::Duration;
 use worker::{console_error, event, Context, Date, Delay, Env, Fetch, Request, Response, Result};
 
 use crate::cache::{Cache, Plan};
+use crate::card::SVG;
 use crate::render::MARKDOWN;
 use crate::route::Route;
 
@@ -22,6 +23,13 @@ const LIST_URL: &str = "https://risingrepos.com/repos.tsv";
 
 /// The search's own address, which a page's next address is made from.
 const SEARCH_URL: &str = "https://risingrepos.com/api/search";
+
+/// What a README's card may do when it is opened at its own address: nothing but use its own style and faces.
+const CARD_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; font-src data:";
+
+/// How long a cache, GitHub's among them, may keep a card or its link: a best rank changes at most once a board
+/// day, so an hour keeps a new one from waiting long (rising-repos-site#333).
+const CARD_CACHE: &str = "public, max-age=3600";
 
 /// How long a request that waits for another's fetch sleeps between looks at the cache.
 const WAIT_STEP: Duration = Duration::from_millis(25);
@@ -39,7 +47,7 @@ async fn fetch(request: Request, _env: Env, context: Context) -> Result<Response
     let query: Vec<(String, String)> = url.query_pairs().map(|(key, value)| (key.into_owned(), value.into_owned())).collect();
     let route = route::route(url.path(), &query);
     if route == Route::NotFound {
-        return answer(render::not_found(), MARKDOWN, 404);
+        return answer(render::not_found(), MARKDOWN, 404, &[]);
     }
     loop {
         let now = now_ms();
@@ -62,21 +70,36 @@ async fn fetch(request: Request, _env: Env, context: Context) -> Result<Response
     CACHE.with(|cache| {
         let cache = cache.borrow();
         let Some(list) = cache.list() else {
-            return answer(render::not_loaded(), MARKDOWN, 503);
+            return answer(render::not_loaded(), MARKDOWN, 503, &[]);
         };
         match &route {
             Route::Search(asked) => {
                 let (body, kind) = render::search_answer(&search::search(list, asked), asked, SEARCH_URL);
-                answer(body, kind, 200)
+                answer(body, kind, 200, &[])
             }
             Route::Repo { owner, name, json } => match search::find(list, owner, name) {
                 Some(repo) => {
                     let (body, kind) = render::repo_answer(&repo, *json);
-                    answer(body, kind, 200)
+                    answer(body, kind, 200, &[])
                 }
-                None => answer(render::repo_not_found(owner, name), MARKDOWN, 404),
+                None => answer(render::repo_not_found(owner, name), MARKDOWN, 404, &[]),
             },
-            Route::Badge { .. } | Route::Go { .. } | Route::NotFound => answer(render::not_found(), MARKDOWN, 404),
+            Route::Badge { owner, name } => {
+                let drawn = search::find(list, owner, name)
+                    .and_then(|repo| repo.history.best())
+                    .and_then(|(day, rank)| card::card(rank, day));
+                match drawn {
+                    Some(svg) => answer(svg, SVG, 200, &[("Content-Security-Policy", CARD_POLICY), ("Cache-Control", CARD_CACHE)]),
+                    None => answer(render::repo_not_found(owner, name), MARKDOWN, 404, &[]),
+                }
+            }
+            Route::Go { owner, name } => {
+                let to = search::find(list, owner, name)
+                    .and_then(|repo| repo.history.best().map(|(day, _)| render::go_address(repo.full_name, day)))
+                    .unwrap_or_else(|| render::HOME.to_string());
+                answer(String::new(), MARKDOWN, 302, &[("Location", &to), ("Cache-Control", CARD_CACHE)])
+            }
+            Route::NotFound => answer(render::not_found(), MARKDOWN, 404, &[]),
         }
     })
 }
@@ -118,10 +141,14 @@ async fn fetch_list() -> std::result::Result<String, String> {
     String::from_utf8(bytes).map_err(|error| error.to_string())
 }
 
-fn answer(body: String, kind: &str, status: u16) -> Result<Response> {
+/// The answer: `body` as `kind` with `status`, and each of `extra`'s headers beside the two every answer carries.
+fn answer(body: String, kind: &str, status: u16, extra: &[(&str, &str)]) -> Result<Response> {
     let response = Response::ok(body)?.with_status(status);
     let headers = response.headers();
     headers.set("Content-Type", kind)?;
     headers.set("X-Content-Type-Options", "nosniff")?;
+    for (name, value) in extra {
+        headers.set(name, value)?;
+    }
     Ok(response)
 }
