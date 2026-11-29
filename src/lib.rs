@@ -145,7 +145,6 @@ async fn fetch_list() -> std::result::Result<String, String> {
     String::from_utf8(bytes).map_err(|error| error.to_string())
 }
 
-/// The answer: `body` as `kind` with `status`, and each of `extra`'s headers beside the two every answer carries.
 /// The answer of a card's link: a redirect to `to`, which a browser keeps as long as a card when `kept`, and not at
 /// all when it was made without a list.
 fn redirect((to, kept): (String, bool)) -> Result<Response> {
@@ -153,6 +152,7 @@ fn redirect((to, kept): (String, bool)) -> Result<Response> {
     answer(String::new(), MARKDOWN, 302, &[("Location", &to), ("Cache-Control", kept_for)])
 }
 
+/// The answer: `body` as `kind` with `status`, and each of `extra`'s headers beside the two every answer carries.
 fn answer(body: String, kind: &str, status: u16, extra: &[(&str, &str)]) -> Result<Response> {
     let response = Response::ok(body)?.with_status(status);
     let headers = response.headers();
