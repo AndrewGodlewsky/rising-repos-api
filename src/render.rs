@@ -1,8 +1,9 @@
 //! What the service says: a page of a search, one repository's history, and the lines for an address it does not
 //! know, in Markdown or in JSON (rising-repos-site#173). A repository is one line in the form of the site's agent copy.
 
-use crate::list::Repo;
+use crate::list::{List, Repo};
 use crate::route::SearchQuery;
+use crate::search;
 
 /// The repositories on a page of a search (rising-repos-site#173).
 pub const PAGE_SIZE: usize = 20;
@@ -96,6 +97,20 @@ pub fn go_address(full_name: &str, day: &str) -> String {
         None => encode(full_name),
     };
     format!("{SITE}/days/{day}/?open={named}")
+}
+
+/// Where the link under a README's card leads, from the list the service holds, and whether a browser may keep
+/// that answer (rising-repos-site#333). A repository the list holds leads to the board day of its best rank, in
+/// the list's spelling of its name, and one it does not hold leads home. With no list, since the site could not
+/// be read, the link leads home as well, since the one who follows it is a reader and not an agent, and no
+/// browser keeps that answer, so that a later click finds the board day once the list is back.
+pub fn go(list: Option<&List>, owner: &str, name: &str) -> (String, bool) {
+    let Some(list) = list else {
+        return (HOME.to_string(), false);
+    };
+    let best = search::find(list, owner, name)
+        .and_then(|repo| repo.history.best().map(|(day, _)| go_address(repo.full_name, day)));
+    (best.unwrap_or_else(|| HOME.to_string()), true)
 }
 
 /// The lines for an address under /api/ that the service does not know.
@@ -384,6 +399,19 @@ mod tests {
     #[test]
     fn the_link_keeps_the_lists_own_spelling() {
         assert_eq!(go_address("pdf-labs/PDF-Kit", "2026-11-26"), "https://risingrepos.com/days/2026-11-26/?open=pdf-labs/PDF-Kit");
+    }
+
+    #[test]
+    fn the_link_leads_to_the_lists_spelling_of_a_repository_it_holds_and_home_for_one_it_does_not() {
+        let list = fixture();
+        let found = go(Some(&list), "PDF-LABS", "pdf-kit");
+        assert_eq!(found, ("https://risingrepos.com/days/2026-11-26/?open=pdf-labs/PDF-Kit".to_string(), true));
+        assert_eq!(go(Some(&list), "someone", "nothing"), (HOME.to_string(), true));
+    }
+
+    #[test]
+    fn with_no_list_the_link_leads_home_and_no_browser_keeps_it() {
+        assert_eq!(go(None, "pdf-labs", "PDF-Kit"), (HOME.to_string(), false));
     }
 
     #[test]

@@ -21,7 +21,8 @@ It also answers a README's card, which an owner pastes into their repository's R
 - `/api/badge/<owner>/<name>`: the card, an SVG of the best rank the repository has reached on any board and the board
   day it first reached it, or 404 for a repository on no board;
 - `/api/go/<owner>/<name>`: the link under the card, a 302 to `/days/<board day>/?open=<owner>/<name>`, that board
-  day's page with the repository's row opened, or to the site's root for a repository on no board.
+  day's page with the repository's row opened, or to the site's root for a repository on no board. While the
+  service holds no list, since the site could not be read, it leads to the root as well, and no browser keeps that.
 
 ## Why a repository of its own
 

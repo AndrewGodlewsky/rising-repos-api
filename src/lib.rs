@@ -31,6 +31,10 @@ const CARD_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; font-s
 /// day, so an hour keeps a new one from waiting long (rising-repos-site#333).
 const CARD_CACHE: &str = "public, max-age=3600";
 
+/// What a browser may keep of the link's answer when the service holds no list: nothing, so that the next click
+/// finds the board day once the list is back (rising-repos-site#333).
+const NOT_KEPT: &str = "no-store";
+
 /// How long a request that waits for another's fetch sleeps between looks at the cache.
 const WAIT_STEP: Duration = Duration::from_millis(25);
 
@@ -70,7 +74,12 @@ async fn fetch(request: Request, _env: Env, context: Context) -> Result<Response
     CACHE.with(|cache| {
         let cache = cache.borrow();
         let Some(list) = cache.list() else {
-            return answer(render::not_loaded(), MARKDOWN, 503, &[]);
+            // A reader who follows a card's link is led home all the same; only what an agent asks for says that the
+            // list is not loaded (rising-repos-site#333).
+            return match &route {
+                Route::Go { owner, name } => redirect(render::go(None, owner, name)),
+                _ => answer(render::not_loaded(), MARKDOWN, 503, &[]),
+            };
         };
         match &route {
             Route::Search(asked) => {
@@ -93,12 +102,7 @@ async fn fetch(request: Request, _env: Env, context: Context) -> Result<Response
                     None => answer(render::repo_not_found(owner, name), MARKDOWN, 404, &[]),
                 }
             }
-            Route::Go { owner, name } => {
-                let to = search::find(list, owner, name)
-                    .and_then(|repo| repo.history.best().map(|(day, _)| render::go_address(repo.full_name, day)))
-                    .unwrap_or_else(|| render::HOME.to_string());
-                answer(String::new(), MARKDOWN, 302, &[("Location", &to), ("Cache-Control", CARD_CACHE)])
-            }
+            Route::Go { owner, name } => redirect(render::go(Some(list), owner, name)),
             Route::NotFound => answer(render::not_found(), MARKDOWN, 404, &[]),
         }
     })
@@ -142,6 +146,13 @@ async fn fetch_list() -> std::result::Result<String, String> {
 }
 
 /// The answer: `body` as `kind` with `status`, and each of `extra`'s headers beside the two every answer carries.
+/// The answer of a card's link: a redirect to `to`, which a browser keeps as long as a card when `kept`, and not at
+/// all when it was made without a list.
+fn redirect((to, kept): (String, bool)) -> Result<Response> {
+    let kept_for = if kept { CARD_CACHE } else { NOT_KEPT };
+    answer(String::new(), MARKDOWN, 302, &[("Location", &to), ("Cache-Control", kept_for)])
+}
+
 fn answer(body: String, kind: &str, status: u16, extra: &[(&str, &str)]) -> Result<Response> {
     let response = Response::ok(body)?.with_status(status);
     let headers = response.headers();
