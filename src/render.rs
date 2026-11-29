@@ -88,9 +88,11 @@ pub fn repo_answer(repo: &Repo, json: bool) -> (String, &'static str) {
 /// The lines for an address under /api/ that the service does not know.
 pub fn not_found() -> String {
     format!(
-        "Nothing is at this address. The query service answers two:\n\
+        "Nothing is at this address. The query service answers four:\n\
          - {SITE}/api/search?q=<words>&lang=<language>&since=<board days>&page=<n>, with &format=json for JSON\n\
          - {SITE}/api/repo/<owner>/<name>, with ?format=json for JSON\n\
+         - {SITE}/api/badge/<owner>/<name> and {SITE}/api/go/<owner>/<name>: a repository's README card, and the \
+         link under it\n\
          The guide for visiting agents is {SITE}/llms.txt.\n"
     )
 }
@@ -362,10 +364,12 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_address_names_the_two_that_exist() {
+    fn an_unknown_address_names_every_address_that_exists() {
         let body = not_found();
         assert!(body.contains("https://risingrepos.com/api/search?q="), "{body}");
         assert!(body.contains("https://risingrepos.com/api/repo/<owner>/<name>"), "{body}");
+        assert!(body.contains("https://risingrepos.com/api/badge/<owner>/<name>"), "{body}");
+        assert!(body.contains("https://risingrepos.com/api/go/<owner>/<name>"), "{body}");
         let missing = repo_not_found("someone", "nothing");
         assert!(missing.contains("someone/nothing"), "{missing}");
         assert!(missing.contains("https://risingrepos.com/api/search?q=nothing"), "{missing}");

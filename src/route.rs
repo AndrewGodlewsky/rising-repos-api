@@ -23,11 +23,16 @@ pub struct SearchQuery {
 pub enum Route {
     Search(SearchQuery),
     Repo { owner: String, name: String, json: bool },
+    /// A repository's README card (rising-repos-site#333).
+    Badge { owner: String, name: String },
+    /// The link under a README's card, to the board day of the repository's best rank (rising-repos-site#333).
+    Go { owner: String, name: String },
     NotFound,
 }
 
-/// The address a request names, read from its path and its query. Only `/api/search` and `/api/repo/<owner>/<name>`
-/// exist; every other path is `NotFound`. A key given twice is read where it first appears.
+/// The address a request names, read from its path and its query. Only `/api/search`, `/api/repo/<owner>/<name>`,
+/// `/api/badge/<owner>/<name>`, and `/api/go/<owner>/<name>` exist; every other path is `NotFound`. A key given
+/// twice is read where it first appears.
 pub fn route(path: &str, query: &[(String, String)]) -> Route {
     let value = |key: &str| query.iter().find(|(name, _)| name == key).map(|(_, value)| value.as_str());
     let json = value("format") == Some("json");
@@ -40,11 +45,23 @@ pub fn route(path: &str, query: &[(String, String)]) -> Route {
             json,
         });
     }
-    match path.strip_prefix("/api/repo/").map(|rest| rest.split('/').collect::<Vec<_>>()).as_deref() {
-        Some([owner, name]) if !owner.is_empty() && !name.is_empty() => {
-            Route::Repo { owner: owner.to_string(), name: name.to_string(), json }
-        }
-        _ => Route::NotFound,
+    if let Some((owner, name)) = path.strip_prefix("/api/repo/").and_then(owner_and_name) {
+        return Route::Repo { owner, name, json };
+    }
+    if let Some((owner, name)) = path.strip_prefix("/api/badge/").and_then(owner_and_name) {
+        return Route::Badge { owner, name };
+    }
+    if let Some((owner, name)) = path.strip_prefix("/api/go/").and_then(owner_and_name) {
+        return Route::Go { owner, name };
+    }
+    Route::NotFound
+}
+
+/// The owner and the name of what follows an address's prefix: exactly two parts, neither empty.
+fn owner_and_name(rest: &str) -> Option<(String, String)> {
+    match rest.split('/').collect::<Vec<_>>().as_slice() {
+        [owner, name] if !owner.is_empty() && !name.is_empty() => Some((owner.to_string(), name.to_string())),
+        _ => None,
     }
 }
 
@@ -144,6 +161,19 @@ mod tests {
             route("/api/repo/pallets/flask", &pairs(&[("format", "json")])),
             Route::Repo { owner: "pallets".into(), name: "flask".into(), json: true }
         );
+    }
+
+    #[test]
+    fn badge_and_go_paths_give_owner_and_name() {
+        assert_eq!(route("/api/badge/pallets/flask", &[]), Route::Badge { owner: "pallets".into(), name: "flask".into() });
+        assert_eq!(route("/api/go/vercel/next.js", &[]), Route::Go { owner: "vercel".into(), name: "next.js".into() });
+    }
+
+    #[test]
+    fn badge_and_go_paths_need_exactly_an_owner_and_a_name() {
+        for path in ["/api/badge", "/api/badge/", "/api/badge/a", "/api/badge/a/b/", "/api/badge//b", "/api/go/a", "/api/go/a/b/c"] {
+            assert_eq!(route(path, &[]), Route::NotFound, "{path}");
+        }
     }
 
     #[test]

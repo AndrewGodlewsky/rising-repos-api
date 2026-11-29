@@ -75,7 +75,7 @@ async fn fetch(request: Request, _env: Env, context: Context) -> Result<Response
                 }
                 None => answer(render::repo_not_found(owner, name), MARKDOWN, 404),
             },
-            Route::NotFound => answer(render::not_found(), MARKDOWN, 404),
+            Route::Badge { .. } | Route::Go { .. } | Route::NotFound => answer(render::not_found(), MARKDOWN, 404),
         }
     })
 }
