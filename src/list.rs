@@ -64,6 +64,18 @@ impl<'a> History<'a> {
     pub fn days(self) -> impl Iterator<Item = (&'a str, u32)> {
         self.0.split(',').filter_map(day_and_rank)
     }
+
+    /// The best rank it reached, the lowest, and the first board day it reached it: a README's card says when the
+    /// repository got there, so a later day at the same rank changes nothing (rising-repos-site#333).
+    pub fn best(self) -> Option<(&'a str, u32)> {
+        let mut best: Option<(&'a str, u32)> = None;
+        for (day, rank) in self.days() {
+            if best.is_none_or(|(_, kept)| rank < kept) {
+                best = Some((day, rank));
+            }
+        }
+        best
+    }
 }
 
 /// What is wrong with the list, and on which line, counted from 1.
@@ -318,6 +330,20 @@ mod tests {
         assert_eq!(list.oldest_of_newest_days(8), Some("2026-08-03"));
         assert_eq!(list.oldest_of_newest_days(9), None);
         assert_eq!(list.oldest_of_newest_days(0), None);
+    }
+
+    #[test]
+    fn the_best_rank_is_the_lowest_and_the_day_it_was_first_reached() {
+        let list = parse(FIXTURE).unwrap();
+        assert_eq!(named(&list, "pallets/flask").history.best(), Some(("2026-08-03", 1)));
+        assert_eq!(named(&list, "pdf-labs/PDF-Kit").history.best(), Some(("2026-11-26", 3)));
+        assert_eq!(named(&list, "tinyorg/pdfquote").history.best(), Some(("2026-11-26", 12)));
+    }
+
+    #[test]
+    fn a_tie_keeps_the_first_day() {
+        let text = format!("{FIXTURE}someone/tied\tRust\t5\t2026-11-26\t4\t2026-11-19:4,2026-11-20:9,2026-11-26:4\tTied.\n");
+        assert_eq!(named(&parse(&text).unwrap(), "someone/tied").history.best(), Some(("2026-11-19", 4)));
     }
 
     #[test]

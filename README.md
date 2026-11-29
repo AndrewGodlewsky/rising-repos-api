@@ -1,8 +1,8 @@
 # rising-repos-api
 
 The query service of [risingrepos.com](https://risingrepos.com): a Cloudflare Worker, written in Rust, that answers a
-visiting agent's search across every repository that has been on a Rising Repos board. A visiting agent is a program,
-usually driven by a language model, that reads the site on a person's behalf.
+visiting agent's search across every repository that has been on a Rising Repos board, and draws a repository's README
+card. A visiting agent is a program, usually driven by a language model, that reads the site on a person's behalf.
 
 **Not live yet.** It is being built from [the plan](docs/plans/2026-11-27-query-service.md) for #1, and goes live
 once its deploy has the owner's Cloudflare token. Its design is settled in the planning of
@@ -14,6 +14,15 @@ once its deploy has the owner's Cloudflare token. Its design is settled in the p
   ([rising-repos-site#174](https://github.com/AndrewGodlewsky/rising-repos-site/issues/174));
 - why it is a repository of its own, how it gets its list, and how it is pinned, tested, and deployed
   ([rising-repos-site#175](https://github.com/AndrewGodlewsky/rising-repos-site/issues/175)).
+
+It also answers a README's card, which an owner pastes into their repository's README
+([rising-repos-site#333](https://github.com/AndrewGodlewsky/rising-repos-site/issues/333)):
+
+- `/api/badge/<owner>/<name>`: the card, an SVG of the best rank the repository has reached on any board and the board
+  day it first reached it, or 404 for a repository on no board;
+- `/api/go/<owner>/<name>`: the link under the card, a 302 to `/days/<board day>/?open=<owner>/<name>`, that board
+  day's page with the repository's row opened, or to the site's root for a repository on no board. While the
+  service holds no list, since the site could not be read, it leads to the root as well, and no browser keeps that.
 
 ## Why a repository of its own
 
@@ -43,3 +52,11 @@ STANDARDS.md, C8). Two crates the lock holds were 6 days old when it was made on
 and 2.5.8 before it is affected, so the fix was kept: the two turn 14 days old on 4 December 2026. `chrono`, which the
 `worker` crate needs, carries RUSTSEC-2026-0543, a notice that it is no longer maintained, which every version of it
 does; this Worker's own code does not use it.
+
+## The card's faces
+
+The README card, `/api/badge/<owner>/<name>` (rising-repos-site#333), is drawn in the site's own faces, and carries
+them inside it as data, since a browser shows an SVG used as an image without fetching anything outside it. The three
+files in `fonts/`, Rising Sans 400 and 500 and Rising Mono 500, are byte-for-byte copies of the site's
+`sitebuild/fonts/` files, which are cut to the characters the site's own text uses, and `fonts/OFL.txt` is the SIL
+Open Font License that travels with them. When the site's faces change, copy them here again.

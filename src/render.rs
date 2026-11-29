@@ -1,8 +1,9 @@
 //! What the service says: a page of a search, one repository's history, and the lines for an address it does not
 //! know, in Markdown or in JSON (rising-repos-site#173). A repository is one line in the form of the site's agent copy.
 
-use crate::list::Repo;
+use crate::list::{List, Repo};
 use crate::route::SearchQuery;
+use crate::search;
 
 /// The repositories on a page of a search (rising-repos-site#173).
 pub const PAGE_SIZE: usize = 20;
@@ -85,12 +86,41 @@ pub fn repo_answer(repo: &Repo, json: bool) -> (String, &'static str) {
     (body, MARKDOWN)
 }
 
+/// Where the link under a README's card leads a repository the list does not hold.
+pub const HOME: &str = "https://risingrepos.com/";
+
+/// Where the link under a README's card leads: the board day of the repository's best rank, with its row opened by
+/// the board's `?open=` (rising-repos-site#238, #333). The name is the list's own, whatever case the link asked in.
+pub fn go_address(full_name: &str, day: &str) -> String {
+    let named = match full_name.split_once('/') {
+        Some((owner, name)) => format!("{}/{}", encode(owner), encode(name)),
+        None => encode(full_name),
+    };
+    format!("{SITE}/days/{day}/?open={named}")
+}
+
+/// Where the link under a README's card leads, from the list the service holds, and whether a browser may keep
+/// that answer (rising-repos-site#333). A repository the list holds leads to the board day of its best rank, in
+/// the list's spelling of its name, and one it does not hold leads home. With no list, since the site could not
+/// be read, the link leads home as well, since the one who follows it is a reader and not an agent, and no
+/// browser keeps that answer, so that a later click finds the board day once the list is back.
+pub fn go(list: Option<&List>, owner: &str, name: &str) -> (String, bool) {
+    let Some(list) = list else {
+        return (HOME.to_string(), false);
+    };
+    let best = search::find(list, owner, name)
+        .and_then(|repo| repo.history.best().map(|(day, _)| go_address(repo.full_name, day)));
+    (best.unwrap_or_else(|| HOME.to_string()), true)
+}
+
 /// The lines for an address under /api/ that the service does not know.
 pub fn not_found() -> String {
     format!(
-        "Nothing is at this address. The query service answers two:\n\
+        "Nothing is at this address. The query service answers four:\n\
          - {SITE}/api/search?q=<words>&lang=<language>&since=<board days>&page=<n>, with &format=json for JSON\n\
          - {SITE}/api/repo/<owner>/<name>, with ?format=json for JSON\n\
+         - {SITE}/api/badge/<owner>/<name> and {SITE}/api/go/<owner>/<name>: a repository's README card, and the \
+         link under it\n\
          The guide for visiting agents is {SITE}/llms.txt.\n"
     )
 }
@@ -362,10 +392,35 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_address_names_the_two_that_exist() {
+    fn the_link_leads_to_the_board_day_of_the_best_rank_with_its_row_opened() {
+        assert_eq!(go_address("pallets/flask", "2026-08-03"), "https://risingrepos.com/days/2026-08-03/?open=pallets/flask");
+    }
+
+    #[test]
+    fn the_link_keeps_the_lists_own_spelling() {
+        assert_eq!(go_address("pdf-labs/PDF-Kit", "2026-11-26"), "https://risingrepos.com/days/2026-11-26/?open=pdf-labs/PDF-Kit");
+    }
+
+    #[test]
+    fn the_link_leads_to_the_lists_spelling_of_a_repository_it_holds_and_home_for_one_it_does_not() {
+        let list = fixture();
+        let found = go(Some(&list), "PDF-LABS", "pdf-kit");
+        assert_eq!(found, ("https://risingrepos.com/days/2026-11-26/?open=pdf-labs/PDF-Kit".to_string(), true));
+        assert_eq!(go(Some(&list), "someone", "nothing"), (HOME.to_string(), true));
+    }
+
+    #[test]
+    fn with_no_list_the_link_leads_home_and_no_browser_keeps_it() {
+        assert_eq!(go(None, "pdf-labs", "PDF-Kit"), (HOME.to_string(), false));
+    }
+
+    #[test]
+    fn an_unknown_address_names_every_address_that_exists() {
         let body = not_found();
         assert!(body.contains("https://risingrepos.com/api/search?q="), "{body}");
         assert!(body.contains("https://risingrepos.com/api/repo/<owner>/<name>"), "{body}");
+        assert!(body.contains("https://risingrepos.com/api/badge/<owner>/<name>"), "{body}");
+        assert!(body.contains("https://risingrepos.com/api/go/<owner>/<name>"), "{body}");
         let missing = repo_not_found("someone", "nothing");
         assert!(missing.contains("someone/nothing"), "{missing}");
         assert!(missing.contains("https://risingrepos.com/api/search?q=nothing"), "{missing}");
