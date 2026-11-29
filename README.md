@@ -43,3 +43,11 @@ STANDARDS.md, C8). Two crates the lock holds were 6 days old when it was made on
 and 2.5.8 before it is affected, so the fix was kept: the two turn 14 days old on 4 December 2026. `chrono`, which the
 `worker` crate needs, carries RUSTSEC-2026-0543, a notice that it is no longer maintained, which every version of it
 does; this Worker's own code does not use it.
+
+## The card's faces
+
+The README card, `/api/badge/<owner>/<name>` (rising-repos-site#333), is drawn in the site's own faces, and carries
+them inside it as data, since a browser shows an SVG used as an image without fetching anything outside it. The three
+files in `fonts/`, Rising Sans 400 and 500 and Rising Mono 500, are byte-for-byte copies of the site's
+`sitebuild/fonts/` files, which are cut to the characters the site's own text uses, and `fonts/OFL.txt` is the SIL
+Open Font License that travels with them. When the site's faces change, copy them here again.

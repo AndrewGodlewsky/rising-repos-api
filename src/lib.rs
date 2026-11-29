@@ -2,6 +2,7 @@
 //! Cloudflare's runtime: it reads the request, fetches the site's list when the isolate needs it, and sends the answer.
 
 mod cache;
+mod card;
 mod list;
 mod render;
 mod route;
