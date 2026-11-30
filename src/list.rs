@@ -1,9 +1,10 @@
 //! The site's list of every repository ever on a board, `https://risingrepos.com/repos.tsv`, in format 1
 //! (rising-repos-site#177).
 //!
-//! The list is about 2.2 MB of 11,000 lines, and it is read inside a request, which has 10 ms of CPU on the Free plan.
-//! So it is kept as the one text it was fetched as, and each repository is a set of places in it, rather than ten
-//! small strings of its own: copying them took longer than the limit.
+//! The list is about 2.2 MB of 11,000 lines, and it is read inside a request, whose CPU time Workers Paid bills past
+//! what each month includes. So it is kept as the one text it was fetched as, and each repository is a set of places
+//! in it, rather than ten small strings of its own: copying them took longer than the 10 ms of CPU that a request has
+//! on the Workers Free plan, which the service was first written for.
 
 use std::fmt;
 use std::ops::Range;
