@@ -4,7 +4,8 @@
 pub const QUERY_LIMIT: usize = 100;
 
 /// The most words of `q` that a search reads. Each word is looked for in every repository, so many short words would
-/// multiply a search's CPU against the Free plan's 10 ms (the final review of rising-repos-api#1).
+/// multiply a search's CPU, which Workers Paid bills past what each month includes, and which the Workers Free plan
+/// held to 10 ms (the final review of rising-repos-api#1).
 pub const WORD_LIMIT: usize = 8;
 
 #[derive(Debug, PartialEq)]
