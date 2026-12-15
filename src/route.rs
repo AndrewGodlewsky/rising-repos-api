@@ -1,4 +1,6 @@
-//! Which of the two addresses a request asks for, and what its query says.
+//! Which address a request asks for, and what its query says.
+
+use crate::card::Style;
 
 /// The most characters of `q` that a search reads (rising-repos-site#173).
 pub const QUERY_LIMIT: usize = 100;
@@ -25,7 +27,7 @@ pub enum Route {
     Search(SearchQuery),
     Repo { owner: String, name: String, json: bool },
     /// A repository's README card (rising-repos-site#333).
-    Badge { owner: String, name: String },
+    Badge { owner: String, name: String, style: Style, show_rank: bool },
     /// The link under a README's card, to the board day of the repository's best rank (rising-repos-site#333).
     Go { owner: String, name: String },
     NotFound,
@@ -50,7 +52,13 @@ pub fn route(path: &str, query: &[(String, String)]) -> Route {
         return Route::Repo { owner, name, json };
     }
     if let Some((owner, name)) = path.strip_prefix("/api/badge/").and_then(owner_and_name) {
-        return Route::Badge { owner, name };
+        // A README pasted before there was a choice keeps its best rank (#4, rising-repos-site#333).
+        let style = match value("style") {
+            Some("switchback") => Style::Switchback,
+            Some("plain") => Style::Plain,
+            _ => Style::Summit,
+        };
+        return Route::Badge { owner, name, style, show_rank: value("rank") != Some("hide") };
     }
     if let Some((owner, name)) = path.strip_prefix("/api/go/").and_then(owner_and_name) {
         return Route::Go { owner, name };
@@ -166,8 +174,25 @@ mod tests {
 
     #[test]
     fn badge_and_go_paths_give_owner_and_name() {
-        assert_eq!(route("/api/badge/pallets/flask", &[]), Route::Badge { owner: "pallets".into(), name: "flask".into() });
+        assert_eq!(
+            route("/api/badge/pallets/flask", &[]),
+            Route::Badge { owner: "pallets".into(), name: "flask".into(), style: Style::Summit, show_rank: true }
+        );
         assert_eq!(route("/api/go/vercel/next.js", &[]), Route::Go { owner: "vercel".into(), name: "next.js".into() });
+    }
+
+    #[test]
+    fn only_the_badge_reads_the_style_and_rank_choices() {
+        let badge = |query: &[(&str, &str)]| route("/api/badge/a/b", &pairs(query));
+        let options = [("style", "switchback"), ("rank", "hide")];
+        let expected = |style, show_rank| Route::Badge { owner: "a".into(), name: "b".into(), style, show_rank };
+        assert_eq!(badge(&options), expected(Style::Switchback, false));
+        assert_eq!(badge(&[("style", "plain")]), expected(Style::Plain, true));
+        assert_eq!(badge(&[("rank", "hide")]), expected(Style::Summit, false));
+        assert_eq!(badge(&[]), badge(&[("style", "summit"), ("rank", "show")]));
+        assert_eq!(badge(&[]), badge(&[("style", "<script>"), ("rank", "no")]));
+        assert_eq!(badge(&options), badge(&[("style", "switchback"), ("style", "plain"), ("rank", "hide"), ("rank", "show")]));
+        assert_eq!(route("/api/go/a/b", &pairs(&options)), route("/api/go/a/b", &[]));
     }
 
     #[test]
