@@ -93,10 +93,10 @@ async fn fetch(request: Request, _env: Env, context: Context) -> Result<Response
                 }
                 None => answer(render::repo_not_found(owner, name), MARKDOWN, 404, &[]),
             },
-            Route::Badge { owner, name } => {
+            Route::Badge { owner, name, style, show_rank } => {
                 let drawn = search::find(list, owner, name)
                     .and_then(|repo| repo.history.best())
-                    .and_then(|(day, rank)| card::card(rank, day));
+                    .and_then(|(day, rank)| card::card(*style, show_rank.then_some(rank), day));
                 match drawn {
                     Some(svg) => answer(svg, SVG, 200, &[("Content-Security-Policy", CARD_POLICY), ("Cache-Control", CARD_CACHE)]),
                     None => answer(render::repo_not_found(owner, name), MARKDOWN, 404, &[]),

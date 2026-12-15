@@ -18,17 +18,26 @@ It has answered at `risingrepos.com/api/` since 27 November 2026, built from
 It also answers a README's card, which an owner pastes into their repository's README
 ([rising-repos-site#333](https://github.com/AndrewGodlewsky/rising-repos-site/issues/333)):
 
-- `/api/badge/<owner>/<name>`: the card, an SVG of the best rank the repository has reached on any board and the board
-  day it first reached it, or 404 for a repository on no board;
+- `/api/badge/<owner>/<name>` returns the card as an SVG, or 404 for a repository on no board.
 - `/api/go/<owner>/<name>`: the link under the card, a 302 to `/days/<board day>/?open=<owner>/<name>`, that board
   day's page with the repository's row opened, or to the site's root for a repository on no board. While the
   service holds no list, since the site could not be read, it leads to the root as well, and no browser keeps that.
 
-The site's opened row writes the snippet that names both (rising-repos-site, `sitebuild/templates/js/opened-row.js`),
-and an owner pastes it once and never has to change it, the design's first goal
-(rising-repos-site, `docs/superpowers/specs/2026-11-29-readme-badge-design.md`). So neither address is renamed or taken
-away, since a change to either breaks every README that holds it; where `/api/go/` leads can change, to a page for
-each repository when there is one.
+The card takes two optional choices (#4, rising-repos-site#333). For example,
+`/api/badge/magnitudedev/magnitude?style=switchback&rank=hide` draws Switchback without the number.
+
+- `style=summit` and `style=switchback` draw a mountain and give the board day the repository first reached its best
+  rank. Both are 272 by 96 pixels. `style=plain` leaves out the mountain and the date and is 190 by 64 pixels.
+- `rank=show` gives the best rank on any board, however high the number. `rank=hide` leaves the number out of the
+  drawing, title and accessible name. The link still leads to the same board day.
+
+An absent or unrecognised choice takes its default, Summit for the style and a visible rank for the number. This
+also applies to cards already in READMEs. If a key appears twice, its first value counts.
+
+The site's builder at `/readme-card/?repo=<owner>/<name>` writes a snippet that names both addresses. An owner
+pastes it once and never has to change it (rising-repos-site#333). Neither address is renamed or taken away, since
+that would break every README that holds it. Where `/api/go/` leads can change, to a page for each repository when
+there is one.
 
 ## Why a repository of its own
 
@@ -79,16 +88,14 @@ does; this Worker's own code does not use it.
 
 ## The card's faces and colours
 
-The README card, `/api/badge/<owner>/<name>` (rising-repos-site#333), is drawn in the site's own faces, and carries
-them inside it as data, since a browser shows an SVG used as an image without fetching anything outside it. The three
-files in `fonts/`, Rising Sans 400 and 500 and Rising Mono 500, are byte-for-byte copies of the site's
-`sitebuild/fonts/` files, which are cut to the characters the site's own text uses, printable ASCII among them, so they
-hold every letter the card writes; `fonts/OFL.txt` is the SIL Open Font License that travels with them.
+A browser shows an SVG used as an image without fetching anything outside it. Each card carries the site's
+Rising Sans 500 face as data. The two cards with a date also carry Rising Sans 400. These files in `fonts/` are
+byte-for-byte copies of the site's `sitebuild/fonts/` files. They hold every letter the card writes.
+`fonts/OFL.txt` is the SIL Open Font License that travels with them.
 
-Its colours, written in `src/card.rs`, are the site's light theme's (`sitebuild/templates/css/tokens.css` there):
-`--bg` `#f7f6f2`, `--line-strong`, `--text` `#1b1a16`, `--text-2` `#55524a`, `--text-3` `#6b675d`, and `--accent`
-`#12704b`, and its icon is the site's own. When the site's faces, those tokens, or its icon change, copy them here
-again; the site's design note says the same from its side.
+`src/summit.svg` and `src/switchback.svg` hold the two landscapes. `src/card.rs` draws the ribbon, fits the
+figures to it and sets the words in colours chosen for each background. All three styles use a white arrow on
+`#165941`. When the site's faces change, copy the two files here again and check the figures still fit the ribbon.
 
 GitHub serves a README's images through its own cache. On 29 November 2026 it served each card as an SVG, kept the
 hour that `Cache-Control` gives, and replaced the card's Content-Security-Policy with its own, which names no fonts;
