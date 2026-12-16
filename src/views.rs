@@ -228,6 +228,20 @@ pub fn render(path: &str, q: &Query, data: &Value) -> (String, &'static str) {
                 p.line("p", &p.link(label, url));
             }
         }
+        if let Some(preview) = data["next_topics"].as_array() {
+            let names: Vec<_> = preview
+                .iter()
+                .map(|topic| {
+                    let name = text(topic);
+                    let shown = match name.split_once(" > ") {
+                        Some((subject, rest)) if subject.eq_ignore_ascii_case(param(q, "q")) => rest,
+                        _ => name,
+                    };
+                    p.literal(shown)
+                })
+                .collect();
+            p.line("p", &format!("On the next page — {}", names.join(", ")));
+        }
     } else {
         p.repo(data);
     }
