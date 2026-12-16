@@ -47,6 +47,11 @@ search and README cards still read the small list. A separate cache reads
 `/catalogue.tsv` from the same site on demand. Both refresh after ten minutes.
 The catalogue adds GitHub IDs, board facts, generated README text and topic
 paths (rising-repos-site#505 to #510). A numeric profile link survives a rename.
+The first unfiltered page of `/api/topics` also lists the distinct subjects
+before the first separator in those paths. Each link searches topics by
+the subject's name, so a reader without a form can reach topics beyond
+the first twenty (rising-repos-site#526). JSON gives these links in
+`subjects`, separate from the paginated results.
 Discovery and profiles give the most recent rank and the best rank separately.
 The best day is the first day at that rank. The dated links point at the
 continuation page for ranks after 50, including in the history, so a reader

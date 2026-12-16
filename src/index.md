@@ -5,6 +5,7 @@ Read public board data without a key or a script. Start with a question.
 - [What is rising in Python?](https://risingrepos.com/api/discover?lang=Python&since=1&order=newest)
 - [Which projects improve Windows performance?](https://risingrepos.com/api/discover?q=improving+Windows+performance)
 - [Which topics mention Windows?](https://risingrepos.com/api/topics?q=Windows)
+- [Browse topics by subject](https://risingrepos.com/api/topics?format=html)
 - [What does Flask do and when did it rank?](https://risingrepos.com/api/profile/pallets/flask)
 - [Which names and descriptions contain PDF?](https://risingrepos.com/api/search?q=pdf)
 - [What is the rank history alone?](https://risingrepos.com/api/repo/pallets/flask)

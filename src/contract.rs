@@ -85,6 +85,13 @@ pub fn document() -> Value {
                 "results":{"type":"array","items":{"type":"object"}},"total":{"type":"integer"},"page":{"type":"integer"},
                 "as_of":{"type":["string","null"]},"next":{"type":["string","null"]},"previous":{"type":["string","null"]}}});
         }
+        if path == "/topics" {
+            schema["properties"]["subjects"] = json!({
+                "type":"array","description":"Subject links on the first unfiltered page, when available.",
+                "items":{"type":"object","required":["name","url"],"properties":{
+                    "name":{"type":"string"},"url":{"type":"string","format":"uri"}}}
+            });
+        }
         if path == "/discover" {
             schema["properties"]["relaxed"] = json!({"type":"boolean","description":"True only for partial matches."});
             schema["properties"]["results"]["items"]["properties"] =
