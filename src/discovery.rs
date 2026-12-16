@@ -3,7 +3,7 @@ use crate::list::{List, Repo};
 use crate::render::{encode, PAGE_SIZE};
 use crate::route::{route, Route};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const BASE: &str = "https://risingrepos.com/api";
 pub type Query = [(String, String)];
@@ -335,6 +335,16 @@ pub fn topics(list: &List, query: &Query) -> Value {
             *counts.entry(t.as_str()).or_insert(0usize) += 1;
         }
     }
+    // A visitor who cannot submit a form can jump past the first page of topics (rising-repos-site#526).
+    let subjects = if q.is_empty() && page == 1 {
+        counts
+            .keys()
+            .filter_map(|t| t.split_once(" > ").map(|(subject, _)| subject))
+            .filter(|s| !s.is_empty() && s.chars().count() <= crate::route::QUERY_LIMIT)
+            .collect::<BTreeSet<_>>()
+    } else {
+        BTreeSet::new()
+    };
     let items: Vec<_> = counts.into_iter().filter(|(t, _)| q.is_empty() || t.to_lowercase().contains(&q)).collect();
     let total = items.len();
     let results = items
@@ -349,5 +359,11 @@ pub fn topics(list: &List, query: &Query) -> Value {
         .collect();
     let mut data = paging(list, "topics", query, page, total, results);
     data["classified_repositories"] = json!(grouped);
+    if !subjects.is_empty() {
+        data["subjects"] = subjects
+            .into_iter()
+            .map(|name| json!({"name":name,"url":format!("{BASE}/topics?q={}",encode(name))}))
+            .collect();
+    }
     data
 }

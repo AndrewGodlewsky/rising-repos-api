@@ -1,8 +1,10 @@
 use crate::{contract, discovery::*, list::List, views};
 use serde_json::json;
 
+const HEADER: &str = "# rising-repos catalogue, format 1\nfull_name\tlanguage\tstars\tlast_board_day\tlast_rank\thistory\tdescription\tgithub_id\theadline\ttopics\tlicense\tpushed_at\tgained_1_day\trecent_forks\twhat_it_is\n";
+
 fn catalogue() -> List {
-    let mut lines=String::from("# rising-repos catalogue, format 1\nfull_name\tlanguage\tstars\tlast_board_day\tlast_rank\thistory\tdescription\tgithub_id\theadline\ttopics\tlicense\tpushed_at\tgained_1_day\trecent_forks\twhat_it_is\n");
+    let mut lines = String::from(HEADER);
     lines.push_str("a/kit\tRust\t44\t2026-05-01\t1\t2026-05-01:1\tWindows performance <b>hi</b>\t12\t\t[]\t\t\t\t\t\n");
     lines.push_str("b/windows\tPython\t222\t2026-04-01\t2\t2026-02-01:2,2026-04-01:2\t[x](https://fake.example)\t14\tWindows debloat\t[\"Windows > Cleanup\"]\tMIT\t\t4\t1\tRemoves optional software.\n");
     lines.push_str(
@@ -39,6 +41,32 @@ fn relevance_prefers_a_direct_match_without_changing_the_board_order() {
     assert_eq!(discover(&list, &query)["total"], 1);
     query.push(("since".into(), "1".into()));
     assert_eq!(discover(&list, &query)["total"], 0);
+}
+#[test]
+fn a_subject_beyond_the_first_twenty_topics_can_be_followed_without_a_form() {
+    let mut input = String::from(HEADER);
+    for i in 1..=22 {
+        let subject = if i <= 20 { "Apps" } else { "Images & Photos" };
+        input.push_str(&format!("a/r{i}\tRust\t42\t2026-05-01\t{i}\t2026-05-01:{i}\tTest\t{i}\t\t[\"{subject} > Item {i}\"]\t\t\t\t\t\n"));
+    }
+    let list = List::parse(input).unwrap();
+    let first = topics(&list, &[]);
+    assert_eq!(first["results"].as_array().unwrap().len(), 20);
+    assert_eq!(first["total"], 22);
+    let md = views::render("topics", &[], &first).0;
+    let address = "https://risingrepos.com/api/topics?q=Images%20%26%20Photos";
+    assert_eq!(md.matches(&format!(r"[Images \& Photos]({address})")).count(), 1, "{md}");
+    assert!(md.find("[Apps]").unwrap() < md.find(r"[Images \& Photos]").unwrap());
+    let html = views::render("topics", &[("format".into(), "html".into())], &first).0;
+    assert!(html.contains(&format!("href=\"{address}&amp;format=html\">Images &amp; Photos</a>")));
+    let query = q("Images & Photos");
+    let narrowed = topics(&list, &query);
+    assert_eq!(narrowed["total"], 2);
+    assert_eq!(narrowed["results"][0]["topic"], "Images & Photos > Item 21");
+    assert!(!views::render("topics", &query, &narrowed).0.contains("[Apps]"));
+    let second = topics(&list, &[("page".into(), "2".into())]);
+    assert_eq!(second["results"], narrowed["results"]);
+    assert!(!views::render("topics", &[], &second).0.contains("[Apps]"));
 }
 #[test]
 fn topic_and_id_links_reach_the_same_history_with_earliest_best_rank() {
