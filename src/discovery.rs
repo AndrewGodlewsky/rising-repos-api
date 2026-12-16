@@ -74,11 +74,42 @@ pub fn profile(list: &List, key: &str) -> Option<Value> {
     lookup(list, key).map(|r| record(r, true))
 }
 
-// Keep the order of the published list to break ties, including between pages.
-fn evidence(repo: Repo, words: &[String], intent: bool) -> Option<(usize, Vec<String>)> {
+// A weaker result can never silently lose the platform or deployment model the visitor asked for (#516).
+fn required(word: &str) -> bool {
+    matches!(
+        word,
+        "windows"
+            | "win11"
+            | "win10"
+            | "linux"
+            | "android"
+            | "ios"
+            | "mac"
+            | "macos"
+            | "ubuntu"
+            | "debian"
+            | "freebsd"
+            | "ipad"
+            | "iphone"
+            | "web"
+            | "self-hosted"
+            | "selfhosted"
+            | "offline"
+            | "local"
+    )
+}
+
+#[derive(Default)]
+struct Evidence {
+    score: usize,
+    why: Vec<String>,
+    omitted: Vec<String>,
+}
+
+fn evidence(repo: Repo, words: &[String], intent: bool, allowance: usize) -> Option<Evidence> {
     let detail = repo.detail?;
     if words.is_empty() {
-        return Some((0, vec![]));
+        return Some(Evidence::default());
     }
     let (name, description) = repo.haystack.split_once(' ')?;
     let mut fields = detail.keywords.splitn(3, '\t');
@@ -94,6 +125,7 @@ fn evidence(repo: Repo, words: &[String], intent: bool) -> Option<(usize, Vec<St
     ];
     let mut score = 0;
     let mut why = Vec::new();
+    let mut omitted = Vec::new();
     for word in words {
         let mut best = None;
         for (source, text, weight) in sources {
@@ -109,7 +141,13 @@ fn evidence(repo: Repo, words: &[String], intent: bool) -> Option<(usize, Vec<St
                 }
             }
         }
-        let (points, term, source) = best?;
+        let Some((points, term, source)) = best else {
+            if omitted.len() == allowance || required(word) {
+                return None;
+            }
+            omitted.push(word.clone());
+            continue;
+        };
         score += points;
         why.push(if word == term { format!("{word} in {source}") } else { format!("{word} via {term} in {source}") });
     }
@@ -129,7 +167,11 @@ fn evidence(repo: Repo, words: &[String], intent: bool) -> Option<(usize, Vec<St
             why.push("optimisation task in generated headline".into());
         }
     }
-    Some((score, why))
+    if !omitted.is_empty() {
+        // Prefer a project classified for the job over one which mentions it in passing.
+        score += 5 * words.iter().filter(|word| topics.contains(word.as_str())).count();
+    }
+    Some(Evidence { score, why, omitted })
 }
 
 // Each related term can satisfy just its own concept. A separate platform, language or other word still has to match.
@@ -215,8 +257,15 @@ pub fn discover(list: &List, query: &Query) -> Value {
             .filter(|s| s.chars().any(char::is_alphanumeric))
             .map(crate::list::lowercase)
             .collect();
-        let mut parsed = terms(raw);
-        parsed.truncate(crate::route::WORD_LIMIT);
+        let mut parsed = Vec::new();
+        for word in terms(raw) {
+            if !parsed.contains(&word) {
+                parsed.push(word);
+            }
+            if parsed.len() == crate::route::WORD_LIMIT {
+                break;
+            }
+        }
         parsed
     } else {
         ask.words
@@ -224,6 +273,9 @@ pub fn discover(list: &List, query: &Query) -> Value {
     let topic = param(query, "topic");
     let since = ask.since.and_then(|n| list.oldest_of_newest_days(n));
     let mut hits = Vec::new();
+    // Keep only the closest tier across the entire filtered catalogue. Finding a full match discards every
+    // suggestion, including those on later pages. Short queries cannot become one-word searches.
+    let mut allowance = if intent { words.len() / 3 } else { 0 };
     for repo in list.repos().take_while(|r| since.is_none_or(|day| r.last_board_day >= day)) {
         if ask.lang.as_ref().is_some_and(|lang| !crate::search::same_language(lang, repo.language)) {
             continue;
@@ -238,25 +290,34 @@ pub fn discover(list: &List, query: &Query) -> Value {
         {
             continue;
         }
-        if let Some((score, why)) = evidence(repo, &words, intent) {
-            hits.push((score, repo, why));
+        if let Some(found) = evidence(repo, &words, intent, allowance) {
+            if found.omitted.len() < allowance {
+                allowance = found.omitted.len();
+                hits.clear();
+            }
+            hits.push((found, repo));
         }
     }
     if param(query, "order") != "newest" {
-        hits.sort_by_key(|hit| std::cmp::Reverse(hit.0));
+        hits.sort_by_key(|hit| std::cmp::Reverse(hit.0.score));
     }
     let total = hits.len();
     let results = hits
         .into_iter()
         .skip((ask.page - 1).saturating_mul(PAGE_SIZE))
         .take(PAGE_SIZE)
-        .map(|(_, r, why)| {
+        .map(|(found, r)| {
             let mut value = record(r, false);
-            value["matched"] = json!(why);
+            value["matched"] = json!(found.why);
+            if !found.omitted.is_empty() {
+                value["omitted"] = json!(found.omitted);
+            }
             value
         })
         .collect();
-    paging(list, "discover", query, ask.page, total, results)
+    let mut answer = paging(list, "discover", query, ask.page, total, results);
+    answer["relaxed"] = json!(total > 0 && allowance > 0);
+    answer
 }
 
 pub fn topics(list: &List, query: &Query) -> Value {

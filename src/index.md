@@ -16,7 +16,10 @@ Discovery searches names, descriptions, generated README summaries and topics.
 Use q for up to eight words in 100 characters, lang for one language, topic for
 a topic path or domain, since for the newest N board days with entries, and
 page for a page of 20. Use order=newest to sort by last appearance and rank,
-or mode=literal to disable related terms. The original search only looks at
+or mode=literal to require all the original terms. If no project matches every
+term in an intent search, partial matches can omit up to one word in three.
+Check relaxed and the omitted terms on each result before citing it.
+The original search only looks at
 names and descriptions. Follow next until it is null. Use format=json for
 data. Discovery, topics and profiles also accept format=html. Markdown is
 the default. Profile URLs with a numeric GitHub ID survive renames.

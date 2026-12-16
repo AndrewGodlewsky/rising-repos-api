@@ -42,7 +42,7 @@ fn parameter(name: &str, rich: bool) -> Value {
         "topic" => "Topic path or domain from the directory.",
         "since" => "Restrict to the newest N board days with entries.",
         "page" => "One-based page of 20. Follow next until null.",
-        "mode" => "Intent includes related terms. Literal requires the original words.",
+        "mode" => "Intent includes related terms. If no match covers all terms, relaxed is true for partial results and omitted lists each result's missing terms. Literal requires all original words.",
         "order" => "Relevance breaks ties by newest board day and then by rank.",
         "id" => "Permanent numeric GitHub repository ID.",
         _ => name,
@@ -84,6 +84,11 @@ pub fn document() -> Value {
             schema = json!({"type":"object","required":["results","total","page","next"],"properties":{
                 "results":{"type":"array","items":{"type":"object"}},"total":{"type":"integer"},"page":{"type":"integer"},
                 "as_of":{"type":["string","null"]},"next":{"type":["string","null"]},"previous":{"type":["string","null"]}}});
+        }
+        if path == "/discover" {
+            schema["properties"]["relaxed"] = json!({"type":"boolean","description":"True only for partial matches."});
+            schema["properties"]["results"]["items"]["properties"] =
+                json!({"omitted":{"type":"array","items":{"type":"string"}}});
         }
         let mut content = json!({"text/markdown":{"schema":{"type":"string"}},"application/json":{"schema":schema}});
         if rich {

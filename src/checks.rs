@@ -71,8 +71,44 @@ fn meaning_keeps_platforms_and_has_a_literal_option() {
     assert_eq!(discover(&list, &q("Linux monitoring"))["total"], 0);
 }
 #[test]
+fn only_an_empty_intent_search_can_offer_partial_matches() {
+    let list = catalogue();
+    let mut query = q("windows optional clutter");
+    let answer = discover(&list, &query);
+    assert_eq!(answer["relaxed"], true);
+    assert_eq!(answer["total"], 1);
+    assert_eq!(answer["results"][0]["omitted"], json!(["clutter"]));
+    assert!(views::render("discover", &query, &answer).0.contains("Missing terms: clutter"));
+    query.push(("format".into(), "html".into()));
+    assert!(views::render("discover", &query, &answer).0.contains("Partial matches"));
+    query.push(("mode".into(), "literal".into()));
+    assert_eq!(discover(&list, &query)["total"], 0);
+    let complete = discover(&list, &q("windows optional software"));
+    assert_eq!(complete["relaxed"], false);
+    assert_eq!(complete["total"], 1);
+}
+
+#[test]
+fn partial_results_keep_filters_platforms_and_a_minimum_of_two_distinct_terms() {
+    let list = catalogue();
+    for word in ["linux optional software", "clutter optional", "clutter optional optional", "linux abc xyz"] {
+        assert_eq!(discover(&list, &q(word))["total"], 0);
+    }
+    for (key, value) in [("lang", "Rust"), ("topic", "Desktop"), ("since", "1")] {
+        let mut query = q("windows optional clutter");
+        query.push((key.into(), value.into()));
+        assert_eq!(discover(&list, &query)["total"], 0);
+    }
+}
+
+#[test]
 fn schema_and_parameters_agree_on_discovery_modes() {
     let schema = contract::document();
+    assert_eq!(
+        schema["paths"]["/discover"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]["properties"]
+            ["relaxed"]["type"],
+        "boolean"
+    );
     let params = schema["paths"]["/discover"]["get"]["parameters"].as_array().unwrap();
     assert!(params.iter().any(|p| p["name"] == "mode" && p["schema"]["enum"] == json!(["intent", "literal"])));
     assert!(!contract::valid("discover", &[("mode".into(), "other".into())]));
@@ -81,9 +117,7 @@ fn schema_and_parameters_agree_on_discovery_modes() {
 #[test]
 fn tool_calls_use_the_same_data_and_reject_unbounded_or_unsupported_arguments() {
     let list = catalogue();
-    let call = |name: &str, args| {
-        crate::mcp::call(&json!({"id":7,"params":{"name":name,"arguments":args}}), Some(&list))
-    };
+    let call = |name: &str, args| crate::mcp::call(&json!({"id":7,"params":{"name":name,"arguments":args}}), Some(&list));
     let found = call("search_repositories", json!({"q":"Windows debloat"}));
     assert_eq!(found["result"]["structuredContent"], discover(&list, &q("Windows debloat")));
     let today = call("get_trending_repositories", json!({}));
@@ -95,7 +129,7 @@ fn tool_calls_use_the_same_data_and_reject_unbounded_or_unsupported_arguments() 
     assert_eq!(related["result"]["structuredContent"]["results"], json!([]));
     let compared = call("compare_repositories", json!({"repositories":["a/kit","14"]}));
     assert_eq!(compared["result"]["structuredContent"]["repositories"][1]["best_rank"], 2);
-    for args in [json!(["a/kit"]), json!(["14","b/windows"]), json!(["1","2","3","4","5","6"])] {
+    for args in [json!(["a/kit"]), json!(["14", "b/windows"]), json!(["1", "2", "3", "4", "5", "6"])] {
         assert_eq!(call("compare_repositories", json!({"repositories":args}))["error"]["code"], -32602);
     }
     assert_eq!(call("get_repository", json!({"repository":"x/y"}))["result"]["isError"], true);
@@ -107,8 +141,13 @@ fn tool_calls_use_the_same_data_and_reject_unbounded_or_unsupported_arguments() 
 fn published_examples() {
     let data = std::fs::read_to_string(std::env::var("RR_CATALOGUE").unwrap()).unwrap();
     let list = List::parse(data).unwrap();
-    for s in ["improving Windows performance", "Windows debloat", "offline photos", "Linux monitoring", "zzzznonexistentxyz"]
-    {
+    for s in [
+        "improving Windows performance",
+        "Windows performance debloat background activity settings",
+        "self-hosted family photo library",
+        "self-hosted photo library",
+        "zzzznonexistentxyz",
+    ] {
         let answer = discover(&list, &q(s));
         let results = answer["results"].as_array().unwrap();
         println!(
