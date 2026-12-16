@@ -86,6 +86,10 @@ pub fn document() -> Value {
                 "as_of":{"type":["string","null"]},"next":{"type":["string","null"]},"previous":{"type":["string","null"]}}});
         }
         if path == "/topics" {
+            schema["properties"]["next_topics"] = json!({
+                "type":"array","description":"Topic paths on the next page of a filtered search, if any.",
+                "items":{"type":"string"},"maxItems":crate::render::PAGE_SIZE
+            });
             schema["properties"]["subjects"] = json!({
                 "type":"array","description":"Subject links on the first unfiltered page, when available.",
                 "items":{"type":"object","required":["name","url"],"properties":{

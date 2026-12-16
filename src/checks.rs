@@ -69,6 +69,30 @@ fn a_subject_beyond_the_first_twenty_topics_can_be_followed_without_a_form() {
     assert!(!views::render("topics", &[], &second).0.contains("[Apps]"));
 }
 #[test]
+fn a_filtered_page_names_only_the_topics_on_the_next_page() {
+    let mut input = String::from(HEADER);
+    for i in 1..=43 {
+        input.push_str(&format!(
+            "a/r{i}\tRust\t42\t2026-05-01\t{i}\t2026-05-01:{i}\tTest\t{i}\t\t[\"Images > Tool {i:02} & more\"]\t\t\t\t\t\n"
+        ));
+    }
+    let list = List::parse(input).unwrap();
+    assert!(topics(&list, &[])["next_topics"].is_null());
+    let mut query = q("images");
+    let first = topics(&list, &query);
+    query.push(("page".into(), "2".into()));
+    let second = topics(&list, &query);
+    let names: Vec<_> = second["results"].as_array().unwrap().iter().map(|item| &item["topic"]).collect();
+    assert_eq!(first["next_topics"], json!(names));
+    let md = views::render("topics", &query, &second).0;
+    assert!(md.contains(r"Tool 41 \& more, Tool 42 \& more, Tool 43 \& more"));
+    query.push(("format".into(), "html".into()));
+    let html = views::render("topics", &query, &second).0;
+    assert!(html.contains("Tool 41 &amp; more, Tool 42 &amp; more, Tool 43 &amp; more"));
+    query[1].1 = "3".into();
+    assert!(topics(&list, &query)["next_topics"].is_null());
+}
+#[test]
 fn topic_and_id_links_reach_the_same_history_with_earliest_best_rank() {
     let list = catalogue();
     let groups = topics(&list, &q("Cleanup"));

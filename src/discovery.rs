@@ -347,9 +347,9 @@ pub fn topics(list: &List, query: &Query) -> Value {
     };
     let items: Vec<_> = counts.into_iter().filter(|(t, _)| q.is_empty() || t.to_lowercase().contains(&q)).collect();
     let total = items.len();
-    let results = items
-        .into_iter()
-        .skip((page - 1).saturating_mul(PAGE_SIZE))
+    let mut remaining = items.into_iter().skip((page - 1).saturating_mul(PAGE_SIZE));
+    let results = remaining
+        .by_ref()
         .take(PAGE_SIZE)
         .map(|(t, n)| {
             let mut value = group(t);
@@ -359,6 +359,10 @@ pub fn topics(list: &List, query: &Query) -> Value {
         .collect();
     let mut data = paging(list, "topics", query, page, total, results);
     data["classified_repositories"] = json!(grouped);
+    // Keep the preview in exactly the order the next page will show (rising-repos-site#528).
+    if !q.is_empty() && data["next"].is_string() {
+        data["next_topics"] = remaining.take(PAGE_SIZE).map(|(topic, _)| json!(topic)).collect();
+    }
     if !subjects.is_empty() {
         data["subjects"] = subjects
             .into_iter()
