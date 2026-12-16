@@ -101,6 +101,13 @@ fn topic_and_id_links_reach_the_same_history_with_earliest_best_rank() {
     let r = discover(&list, &[("topic".into(), "Windows > Cleanup".into())]);
     assert_eq!(r["total"], 1);
     assert_eq!(r["results"][0]["profile_url"], "https://risingrepos.com/api/profile/14");
+    let results = views::render("discover", &[], &r).0;
+    assert!(results.contains("Open a repository name"));
+    assert!(results.contains("[b/windows](https://risingrepos.com/api/profile/14)"));
+    let html = views::render("discover", &[("format".into(), "html".into())], &r).0;
+    assert!(html.contains("A topic alone does not confirm a feature."));
+    let empty = discover(&list, &q("absent"));
+    assert!(!views::render("discover", &[], &empty).0.contains("Open a repository name"));
     assert_eq!(r["results"][0]["best_rank"], 2);
     assert_eq!(r["results"][0]["first_best_day"], "2026-02-01");
     assert_eq!(r["results"][0]["best_board_url"], "https://risingrepos.com/days/2026-02-01/");
@@ -111,6 +118,7 @@ fn topic_and_id_links_reach_the_same_history_with_earliest_best_rank() {
     assert_eq!(p["history"][1]["rank"], 2);
     assert!(profile(&list, "b/unknown").is_none());
     let md = views::render("profile/14", &[], &p).0;
+    assert!(md.contains("Removes optional software."));
     assert!(md.contains("first reached on [2026-02-01](https://risingrepos.com/days/2026-02-01/)"));
     assert!(!md.contains("[x]("));
     let html = views::render("profile/12", &[("format".into(), "html".into())], &profile(&list, "12").unwrap()).0;
