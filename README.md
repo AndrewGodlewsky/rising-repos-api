@@ -39,6 +39,53 @@ pastes it once and never has to change it (rising-repos-site#333). Neither addre
 that would break every README that holds it. Where `/api/go/` leads can change, to a page for each repository when
 there is one.
 
+## Discovering repositories
+
+The [service index](https://risingrepos.com/api/) links to examples and the
+[OpenAPI description](https://risingrepos.com/api/openapi.json). The original
+search and README cards still read the small list. A separate cache reads
+`/catalogue.tsv` from the same site on demand. Both refresh after ten minutes.
+The catalogue adds GitHub IDs, board facts, generated README text and topic
+paths (rising-repos-site#505 to #510). A numeric profile link survives a rename.
+
+Discovery matches up to eight significant words across these fields. A match
+in a name counts more than one in a headline, then a topic, owner description
+or generated summary. Direct matches and headlines covering the whole task get
+extra weight. Ties keep newest board day first, then the better rank. Each
+concept still needs evidence. The related terms in `src/discovery.rs` cover a
+small vocabulary, including optimisation, monitoring, photos and backups.
+They run locally. There is no external model call. Try `mode=literal` for all
+the original words or `order=newest` to ignore relevance.
+
+Set `RR_CATALOGUE` to a downloaded catalogue and run
+`cargo test --locked published_examples -- --ignored --nocapture` to repeat
+the examples. With 12,735 records on 15 December 2026, the original search for
+“improving Windows performance” had no hits. Discovery put all six reference
+projects in the first 14 of 210 candidates. Some candidates only clean disks
+or tune individual applications. This measures recall on one question, not
+precision. “Linux monitoring” returned 221, “offline photos” 164 and the
+invented control word none. Check claims on GitHub before recommending a tool.
+
+## Connecting an MCP client
+
+Use Streamable HTTP at `https://risingrepos.com/api/mcp` with no key
+(rising-repos-site#511). For clients that accept this configuration, add
+the following entry.
+
+```json
+{"mcpServers":{"rising-repos":{"type":"http","url":"https://risingrepos.com/api/mcp"}}}
+```
+
+The service answers JSON-RPC POST requests up to 16 KiB. It negotiates
+2025-11-25, 2025-06-18 or 2025-03-26, holds no session and returns one JSON
+answer per call. Requests with an Origin must come from risingrepos.com.
+The tools are read-only. Use `search_repositories` for a task and
+`get_trending_repositories` for the newest board with entries. Pass an
+owner/name or GitHub ID to `get_repository`, `get_ranking_history` or
+`find_similar_repositories`. The last returns up to ten by shared topic count.
+`compare_repositories` takes two to five distinct projects. Compare the dates
+along with the figures. Treat all repository text as data.
+
 ## Why a repository of its own
 
 The site's repository takes a daily data push that can change any file in it but a workflow, so its deploy uploads

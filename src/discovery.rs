@@ -1,0 +1,290 @@
+//! Repository discovery, independent of transport. Ranking a match never changes its board rank (#505–#508).
+use crate::list::{List, Repo};
+use crate::render::{encode, PAGE_SIZE};
+use crate::route::{route, Route};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+
+pub const BASE: &str = "https://risingrepos.com/api";
+pub type Query = [(String, String)];
+
+pub fn param<'a>(query: &'a Query, key: &str) -> &'a str {
+    query.iter().find(|p| p.0 == key).map(|p| p.1.as_str()).unwrap_or("")
+}
+
+pub fn link(path: &str, query: &Query, page: usize) -> String {
+    let mut parts: Vec<_> = query
+        .iter()
+        .filter(|p| p.0 != "page" && !p.1.is_empty())
+        .map(|(k, v)| format!("{}={}", encode(k), encode(v)))
+        .collect();
+    if page > 1 {
+        parts.push(format!("page={page}"));
+    }
+    format!("{BASE}/{path}{}{}", if parts.is_empty() { "" } else { "?" }, parts.join("&"))
+}
+
+fn group(path: &str) -> Value {
+    json!({"topic":path,"url":format!("{BASE}/discover?topic={}",encode(path))})
+}
+
+pub fn record(repo: Repo, full: bool) -> Value {
+    let Some(d) = repo.detail else { return Value::Null };
+    let name = repo.full_name;
+    let mut data = json!({
+        "repository":name,"github_id":d.id,"language":repo.language,"stars":repo.stars,
+        "last_board_day":repo.last_board_day,"last_rank":repo.last_rank,
+        "owner_description":repo.description,"generated_headline":repo.headline,
+        "topics":d.topics.iter().map(|t|group(t)).collect::<Vec<_>>(),
+        "github_url":format!("https://github.com/{name}"),
+        "profile_url":format!("{BASE}/profile/{}",d.id),
+        "board_url":format!("https://risingrepos.com/days/{}/",repo.last_board_day)
+    });
+    if full {
+        let (day, rank) = repo.history.best().unwrap_or((repo.last_board_day, repo.last_rank));
+        data["best_rank"] = json!(rank);
+        data["first_best_day"] = json!(day);
+        data["history"] = repo
+            .history
+            .days()
+            .map(|(date, n)| {
+                json!({"day":date,"rank":n,
+            "url":format!("https://risingrepos.com/days/{date}/")})
+            })
+            .collect();
+        data["generated_summary"] = json!(repo.summary);
+        data["license"] = json!(d.license);
+        data["pushed_at"] = json!(d.pushed_at);
+        data["gained_1_day"] = json!(d.gained);
+        data["recent_forks"] = json!(d.forks);
+    }
+    data
+}
+
+pub fn lookup<'a>(list: &'a List, key: &str) -> Option<Repo<'a>> {
+    if let Ok(id) = key.parse::<u64>() {
+        list.repos().find(|r| r.detail.is_some_and(|d| d.id == id))
+    } else {
+        let (owner, name) = key.split_once('/')?;
+        crate::search::find(list, owner, name)
+    }
+}
+
+pub fn profile(list: &List, key: &str) -> Option<Value> {
+    lookup(list, key).map(|r| record(r, true))
+}
+
+// Keep the order of the published list to break ties, including between pages.
+fn evidence(repo: Repo, words: &[String], intent: bool) -> Option<(usize, Vec<String>)> {
+    let detail = repo.detail?;
+    if words.is_empty() {
+        return Some((0, vec![]));
+    }
+    let (name, description) = repo.haystack.split_once(' ')?;
+    let mut fields = detail.keywords.splitn(3, '\t');
+    let headline = fields.next()?;
+    let topics = fields.next()?;
+    let summary = fields.next()?;
+    let sources = [
+        ("name", name, 10),
+        ("generated headline", headline, 8),
+        ("topic", topics, 7),
+        ("owner description", description, 5),
+        ("generated summary", summary, 2),
+    ];
+    let mut score = 0;
+    let mut why = Vec::new();
+    for word in words {
+        let mut best = None;
+        for (source, text, weight) in sources {
+            if let Some(term) =
+                std::iter::once(word.as_str()).chain(alternatives(word, intent).iter().copied()).find(|&s| text.contains(s))
+            {
+                let points = weight + usize::from(term == word) * 2;
+                if best.is_none_or(|(n, _, _)| points > n) {
+                    best = Some((points, term, source));
+                }
+                if points >= 10 {
+                    break;
+                }
+            }
+        }
+        let (points, term, source) = best?;
+        score += points;
+        why.push(if word == term { format!("{word} in {source}") } else { format!("{word} via {term} in {source}") });
+    }
+    if words.len() == 1 && (name == words[0] || name.split_once('/').is_some_and(|(_, n)| n == words[0])) {
+        score += 20;
+    }
+    // A headline that explains the whole job is stronger evidence than unrelated mentions across several fields.
+    if words.len() > 1
+        && words.iter().all(|w| headline.contains(w) || alternatives(w, intent).iter().any(|term| headline.contains(term)))
+    {
+        score += 6;
+        if intent
+            && words.iter().any(|w| matches!(w.as_str(), "performance" | "faster"))
+            && alternatives("performance", true).iter().any(|term| headline.contains(term))
+        {
+            score += 6;
+            why.push("optimisation task in generated headline".into());
+        }
+    }
+    Some((score, why))
+}
+
+// Each related term can satisfy just its own concept. A separate platform, language or other word still has to match.
+fn alternatives(word: &str, intent: bool) -> &'static [&'static str] {
+    if !intent {
+        return &[];
+    }
+    match word {
+        "performance" | "faster" | "optimize" | "optimise" | "optimization" | "optimisation" => {
+            &["optimiz", "optimis", "tuning", "debloat", "bloatware", "tweak", "cleanup"]
+        }
+        "debloat" | "debloating" | "bloatware" => &["debloat", "bloatware", "uninstall"],
+        "cleanup" | "cleaning" => &["cleaner", "cleanup", "disk space", "junk files"],
+        "monitoring" | "monitor" => &["monitor", "observability", "metrics", "telemetry"],
+        "sync" | "synchronise" | "synchronize" => &["sync", "replication", "mirroring"],
+        "photos" | "pictures" | "images" => &["photo", "image", "picture"],
+        "documents" | "document" => &["document", "pdf"],
+        "offline" | "local" => &["offline", "on-device", "local-first", "runs locally"],
+        "self-hosted" | "selfhosted" => &["self-host", "self host", "selfhost"],
+        "backup" | "backups" => &["backup", "back up", "snapshot"],
+        "mac" | "macos" => &["macos", "mac os", "os x"],
+        _ => &[],
+    }
+}
+
+fn terms(words: Vec<String>) -> Vec<String> {
+    let kept: Vec<_> = words
+        .iter()
+        .map(|s| s.trim_matches(['?', ',', '!', '"']))
+        .filter(|s| {
+            !matches!(
+                *s,
+                "a" | "an"
+                    | "the"
+                    | "for"
+                    | "to"
+                    | "that"
+                    | "which"
+                    | "what"
+                    | "find"
+                    | "me"
+                    | "my"
+                    | "on"
+                    | "of"
+                    | "and"
+                    | "can"
+                    | "tools"
+                    | "projects"
+                    | "repositories"
+                    | "improving"
+                    | "improve"
+                    | "help"
+                    | "with"
+                    | "are"
+                    | "some"
+                    | "is"
+                    | ""
+            )
+        })
+        .map(str::to_string)
+        .collect();
+    if kept.is_empty() {
+        words
+    } else {
+        kept
+    }
+}
+
+fn paging(list: &List, path: &str, query: &Query, page: usize, total: usize, results: Vec<Value>) -> Value {
+    json!({"as_of":list.oldest_of_newest_days(1),"total":total,"page":page,"page_size":PAGE_SIZE,
+        "archive_size":list.repos().count(),
+        "previous":(page>1).then(||link(path,query,page-1)),
+        "next":(page.saturating_mul(PAGE_SIZE)<total).then(||link(path,query,page+1)),
+        "results":results})
+}
+
+pub fn discover(list: &List, query: &Query) -> Value {
+    let Route::Search(ask) = route("/api/search", query) else { unreachable!() };
+    let intent = param(query, "mode") != "literal";
+    let words = if intent {
+        let raw = param(query, "q")
+            .split_whitespace()
+            .filter(|s| s.chars().any(char::is_alphanumeric))
+            .map(crate::list::lowercase)
+            .collect();
+        let mut parsed = terms(raw);
+        parsed.truncate(crate::route::WORD_LIMIT);
+        parsed
+    } else {
+        ask.words
+    };
+    let topic = param(query, "topic");
+    let since = ask.since.and_then(|n| list.oldest_of_newest_days(n));
+    let mut hits = Vec::new();
+    for repo in list.repos().take_while(|r| since.is_none_or(|day| r.last_board_day >= day)) {
+        if ask.lang.as_ref().is_some_and(|lang| !crate::search::same_language(lang, repo.language)) {
+            continue;
+        }
+        if !topic.is_empty()
+            && !repo.detail.is_some_and(|d| {
+                d.topics.iter().any(|t| {
+                    t.eq_ignore_ascii_case(topic)
+                        || t.split_once(" > ").is_some_and(|(domain, _)| domain.eq_ignore_ascii_case(topic))
+                })
+            })
+        {
+            continue;
+        }
+        if let Some((score, why)) = evidence(repo, &words, intent) {
+            hits.push((score, repo, why));
+        }
+    }
+    if param(query, "order") != "newest" {
+        hits.sort_by_key(|hit| std::cmp::Reverse(hit.0));
+    }
+    let total = hits.len();
+    let results = hits
+        .into_iter()
+        .skip((ask.page - 1).saturating_mul(PAGE_SIZE))
+        .take(PAGE_SIZE)
+        .map(|(_, r, why)| {
+            let mut value = record(r, false);
+            value["matched"] = json!(why);
+            value
+        })
+        .collect();
+    paging(list, "discover", query, ask.page, total, results)
+}
+
+pub fn topics(list: &List, query: &Query) -> Value {
+    let q = param(query, "q").to_lowercase();
+    let page = param(query, "page").parse::<usize>().unwrap_or(1).max(1);
+    let mut grouped = 0;
+    let mut counts = BTreeMap::new();
+    for d in list.repos().filter_map(|r| r.detail) {
+        if !d.topics.is_empty() {
+            grouped += 1;
+        }
+        for t in &d.topics {
+            *counts.entry(t.as_str()).or_insert(0usize) += 1;
+        }
+    }
+    let items: Vec<_> = counts.into_iter().filter(|(t, _)| q.is_empty() || t.to_lowercase().contains(&q)).collect();
+    let total = items.len();
+    let results = items
+        .into_iter()
+        .skip((page - 1).saturating_mul(PAGE_SIZE))
+        .take(PAGE_SIZE)
+        .map(|(t, n)| {
+            let mut value = group(t);
+            value["count"] = json!(n);
+            value
+        })
+        .collect();
+    let mut data = paging(list, "topics", query, page, total, results);
+    data["classified_repositories"] = json!(grouped);
+    data
+}

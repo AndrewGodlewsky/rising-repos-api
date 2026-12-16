@@ -3,10 +3,16 @@
 
 mod cache;
 mod card;
+#[cfg(test)]
+mod checks;
+mod contract;
+mod discovery;
 mod list;
+mod mcp;
 mod render;
 mod route;
 mod search;
+mod views;
 
 use std::cell::RefCell;
 use std::time::Duration;
@@ -20,6 +26,7 @@ use crate::route::Route;
 
 /// The site's list of every repository ever on a board (rising-repos-site#177).
 const LIST_URL: &str = "https://risingrepos.com/repos.tsv";
+const CATALOGUE_URL: &str = "https://risingrepos.com/catalogue.tsv";
 
 /// The search's own address, which a page's next address is made from.
 const SEARCH_URL: &str = "https://risingrepos.com/api/search";
@@ -43,27 +50,57 @@ thread_local! {
     /// once, taking turns at each await, so no borrow of the cache is held across an await, and `Cache::plan` marks
     /// a fetch as begun before its request waits on the site.
     static CACHE: RefCell<Cache> = RefCell::new(Cache::default());
+    static CATALOGUE: RefCell<Cache> = RefCell::new(Cache::default());
 }
+
+type Store = &'static std::thread::LocalKey<RefCell<Cache>>;
 
 #[event(fetch)]
 async fn fetch(request: Request, _env: Env, context: Context) -> Result<Response> {
     let url = request.url()?;
-    let query: Vec<(String, String)> = url.query_pairs().map(|(key, value)| (key.into_owned(), value.into_owned())).collect();
+    let path = url.path().strip_prefix("/api/").unwrap_or("unknown");
+    if path.is_empty() || url.path() == "/api" {
+        return answer(include_str!("index.md").into(), MARKDOWN, 200, &[]);
+    }
+    if path == "openapi.json" {
+        return answer(contract::document().to_string(), render::JSON, 200, &[]);
+    }
+    let profile = path
+        .strip_prefix("profile/")
+        .filter(|key| !key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._/".contains(&b)));
+    let rpc = if path == "mcp" {
+        match mcp::receive(request).await? {
+            Ok(call) => Some(call),
+            Err(response) => return Ok(response),
+        }
+    } else {
+        None
+    };
+    let discovery = matches!(path, "discover" | "topics") || profile.is_some() || rpc.is_some();
+    let (store, source) = if discovery { (&CATALOGUE, CATALOGUE_URL) } else { (&CACHE, LIST_URL) };
+    if discovery && url.query().unwrap_or("").len() > 2048 {
+        return answer("Query too long.".into(), MARKDOWN, 414, &[]);
+    }
+    let query: Vec<(String, String)> =
+        url.query_pairs().map(|(key, value)| (key.into_owned(), value.into_owned())).collect();
     let route = route::route(url.path(), &query);
-    if route == Route::NotFound {
+    if !discovery && route == Route::NotFound {
         return answer(render::not_found(), MARKDOWN, 404, &[]);
+    }
+    if discovery && !contract::valid(path, &query) {
+        return answer(r#"{"error":"Invalid filters. See https://risingrepos.com/api/"}"#.into(), render::JSON, 400, &[]);
     }
     loop {
         let now = now_ms();
-        match CACHE.with(|cache| cache.borrow_mut().plan(now)) {
+        match store.with(|cache| cache.borrow_mut().plan(now)) {
             Plan::Use => break,
             // The answer goes out from the list held, and the fetch and the reading of the new list run after it.
             Plan::RefreshBehind => {
-                context.wait_until(refresh(now));
+                context.wait_until(refresh(now, store, source));
                 break;
             }
             Plan::Fetch => {
-                refresh(now).await;
+                refresh(now, store, source).await;
                 break;
             }
             // Another request is fetching the first list. Sleeping costs no CPU; once its fetch ends, the plan says
@@ -71,8 +108,11 @@ async fn fetch(request: Request, _env: Env, context: Context) -> Result<Response
             Plan::Wait => Delay::from(WAIT_STEP).await,
         }
     }
-    CACHE.with(|cache| {
+    store.with(|cache| {
         let cache = cache.borrow();
+        if let Some(call) = rpc {
+            return mcp::respond(mcp::call(&call, cache.list()), 200);
+        }
         let Some(list) = cache.list() else {
             // A reader who follows a card's link is led home all the same; only what an agent asks for says that the
             // list is not loaded (rising-repos-site#333).
@@ -81,6 +121,20 @@ async fn fetch(request: Request, _env: Env, context: Context) -> Result<Response
                 _ => answer(render::not_loaded(), MARKDOWN, 503, &[]),
             };
         };
+        if discovery {
+            let data = match profile {
+                Some(key) => match discovery::profile(list, key) {
+                    Some(data) => data,
+                    None => {
+                        return answer(r#"{"error":"Repository not found in the archive."}"#.into(), render::JSON, 404, &[])
+                    }
+                },
+                None if path == "topics" => discovery::topics(list, &query),
+                None => discovery::discover(list, &query),
+            };
+            let (body, kind) = views::render(path, &query, &data);
+            return answer(body, kind, 200, &[("Content-Security-Policy", views::POLICY)]);
+        }
         match &route {
             Route::Search(asked) => {
                 let (body, kind) = render::search_answer(&search::search(list, asked), asked, SEARCH_URL);
@@ -98,7 +152,9 @@ async fn fetch(request: Request, _env: Env, context: Context) -> Result<Response
                     .and_then(|repo| repo.history.best())
                     .and_then(|(day, rank)| card::card(*style, show_rank.then_some(rank), day));
                 match drawn {
-                    Some(svg) => answer(svg, SVG, 200, &[("Content-Security-Policy", CARD_POLICY), ("Cache-Control", CARD_CACHE)]),
+                    Some(svg) => {
+                        answer(svg, SVG, 200, &[("Content-Security-Policy", CARD_POLICY), ("Cache-Control", CARD_CACHE)])
+                    }
                     None => answer(render::repo_not_found(owner, name), MARKDOWN, 404, &[]),
                 }
             }
@@ -113,19 +169,22 @@ fn now_ms() -> f64 {
 }
 
 /// Ask the site for the list, and keep it if it can be read. A failure keeps the list held, and is logged.
-async fn refresh(began: f64) {
-    let fetched = fetch_list().await;
-    CACHE.with(|cache| {
+async fn refresh(began: f64, store: Store, source: &'static str) {
+    let fetched = fetch_list(source).await;
+    store.with(|cache| {
         let mut cache = cache.borrow_mut();
         match fetched {
             Ok(text) => {
-                if let Err(error) = cache.accept(text, began) {
-                    console_error!("the list from {LIST_URL} was not used: {error}");
+                if (source == CATALOGUE_URL) != text.starts_with("# rising-repos catalogue,") {
+                    cache.failed(began);
+                    console_error!("unexpected list from {source}");
+                } else if let Err(error) = cache.accept(text, began) {
+                    console_error!("the list from {source} was not used: {error}");
                 }
             }
             Err(error) => {
                 cache.failed(began);
-                console_error!("the list could not be fetched from {LIST_URL}: {error}");
+                console_error!("the list could not be fetched from {source}: {error}");
             }
         }
     });
@@ -133,11 +192,9 @@ async fn refresh(began: f64) {
 
 /// The list's text. Its bytes are taken as they came and checked as UTF-8, which costs less CPU than having the
 /// runtime turn the text into a string first.
-async fn fetch_list() -> std::result::Result<String, String> {
-    let mut response = Fetch::Url(LIST_URL.parse().map_err(|error| format!("{error}"))?)
-        .send()
-        .await
-        .map_err(|error| error.to_string())?;
+async fn fetch_list(source: &str) -> std::result::Result<String, String> {
+    let mut response =
+        Fetch::Url(source.parse().map_err(|error| format!("{error}"))?).send().await.map_err(|error| error.to_string())?;
     if response.status_code() != 200 {
         return Err(format!("it answered {}", response.status_code()));
     }
