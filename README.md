@@ -57,6 +57,15 @@ small vocabulary, including optimisation, monitoring, photos and backups.
 They run locally. There is no external model call. Try `mode=literal` for all
 the original words or `order=newest` to ignore relevance.
 
+When there is no full match for an intent search, the service keeps the
+suggestions missing the fewest terms, up to one in three distinct words
+(rising-repos-site#516). Common platforms and deployment terms such as
+Windows, Android, self-hosted and offline stay required. Language, topic
+and date filters still apply. For a hard language constraint use `lang`.
+Partial results favour evidence in topic labels. The response marks them
+with `relaxed: true` and each result names its `omitted` terms. A literal
+search never relaxes. Page two cannot trigger a different search.
+
 Set `RR_CATALOGUE` to a downloaded catalogue and run
 `cargo test --locked published_examples -- --ignored --nocapture` to repeat
 the examples. With 12,735 records on 15 December 2026, the original search for

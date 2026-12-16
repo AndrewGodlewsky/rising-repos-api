@@ -10,7 +10,7 @@ const REPO: &str = "A repository as owner/name or numeric GitHub ID.";
 const TOOLS: [(&str, &str, &str); 6] = [
     (
         "search_repositories",
-        "Search the whole archive by task, topic or language. Related terms are explained in matched.",
+        "Search the archive by task, topic or language. Check relaxed for partial results and omitted for missing terms.",
         "q topic lang since page mode order",
     ),
     (

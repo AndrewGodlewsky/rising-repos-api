@@ -125,6 +125,10 @@ impl Page {
         if !why.is_empty() {
             self.line("p", &format!("Matched {}", why.join(", ")));
         }
+        let omitted: Vec<_> = items(&r["omitted"]).map(|s| self.literal(text(s))).collect();
+        if !omitted.is_empty() {
+            self.line("p", &format!("Missing terms: {}", omitted.join(", ")));
+        }
         if full {
             self.line("h2", "Board history");
             for day in items(&r["history"]) {
@@ -185,6 +189,9 @@ pub fn render(path: &str, q: &Query, data: &Value) -> (String, &'static str) {
             p.body += "<button>Search</button></form>";
         }
         let label = if path == "topics" { "topics" } else { "repositories" };
+        if data["relaxed"] == true {
+            p.line("p", "Partial matches only. No repository matched every term. Each result lists what was missing.");
+        }
         p.line(
             "p",
             &format!(
