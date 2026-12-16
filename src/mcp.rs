@@ -236,7 +236,8 @@ pub fn call(msg: &Value, list: Option<&List>) -> Value {
                 "find_similar_repositories" => similar(list, repo),
                 "get_ranking_history" => {
                     let r = record(repo, true);
-                    json!({"repository":r["repository"],"best_rank":r["best_rank"],"first_best_day":r["first_best_day"],"history":r["history"],"profile_url":r["profile_url"]})
+                    json!({"repository":r["repository"],"best_rank":r["best_rank"],"first_best_day":r["first_best_day"],
+                        "best_board_url":r["best_board_url"],"history":r["history"],"profile_url":r["profile_url"]})
                 }
                 _ => record(repo, true),
             }

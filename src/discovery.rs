@@ -28,9 +28,16 @@ fn group(path: &str) -> Value {
     json!({"topic":path,"url":format!("{BASE}/discover?topic={}",encode(path))})
 }
 
+// Only the first fifty rows are in the dated page without scripts (rising-repos-site#518).
+fn board_url(day: &str, rank: u32) -> String {
+    let page = if rank > 50 { "more/" } else { "" };
+    format!("https://risingrepos.com/days/{day}/{page}")
+}
+
 pub fn record(repo: Repo, full: bool) -> Value {
     let Some(d) = repo.detail else { return Value::Null };
     let name = repo.full_name;
+    let (day, rank) = repo.history.best().unwrap_or((repo.last_board_day, repo.last_rank));
     let mut data = json!({
         "repository":name,"github_id":d.id,"language":repo.language,"stars":repo.stars,
         "last_board_day":repo.last_board_day,"last_rank":repo.last_rank,
@@ -38,19 +45,14 @@ pub fn record(repo: Repo, full: bool) -> Value {
         "topics":d.topics.iter().map(|t|group(t)).collect::<Vec<_>>(),
         "github_url":format!("https://github.com/{name}"),
         "profile_url":format!("{BASE}/profile/{}",d.id),
-        "board_url":format!("https://risingrepos.com/days/{}/",repo.last_board_day)
+        "board_url":board_url(repo.last_board_day,repo.last_rank),
+        "best_rank":rank,"first_best_day":day,"best_board_url":board_url(day,rank)
     });
     if full {
-        let (day, rank) = repo.history.best().unwrap_or((repo.last_board_day, repo.last_rank));
-        data["best_rank"] = json!(rank);
-        data["first_best_day"] = json!(day);
         data["history"] = repo
             .history
             .days()
-            .map(|(date, n)| {
-                json!({"day":date,"rank":n,
-            "url":format!("https://risingrepos.com/days/{date}/")})
-            })
+            .map(|(date, n)| json!({"day":date,"rank":n,"url":board_url(date,n)}))
             .collect();
         data["generated_summary"] = json!(repo.summary);
         data["license"] = json!(d.license);

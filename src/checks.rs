@@ -49,15 +49,29 @@ fn topic_and_id_links_reach_the_same_history_with_earliest_best_rank() {
     let r = discover(&list, &[("topic".into(), "Windows > Cleanup".into())]);
     assert_eq!(r["total"], 1);
     assert_eq!(r["results"][0]["profile_url"], "https://risingrepos.com/api/profile/14");
+    assert_eq!(r["results"][0]["best_rank"], 2);
+    assert_eq!(r["results"][0]["first_best_day"], "2026-02-01");
+    assert_eq!(r["results"][0]["best_board_url"], "https://risingrepos.com/days/2026-02-01/");
+    assert_eq!(r["results"][0]["board_url"], "https://risingrepos.com/days/2026-04-01/");
     let p = profile(&list, "14").unwrap();
     assert_eq!(p, profile(&list, "B/Windows").unwrap());
     assert_eq!(p["first_best_day"], "2026-02-01");
     assert_eq!(p["history"][1]["rank"], 2);
     assert!(profile(&list, "b/unknown").is_none());
     let md = views::render("profile/14", &[], &p).0;
+    assert!(md.contains("first reached on [2026-02-01](https://risingrepos.com/days/2026-02-01/)"));
     assert!(!md.contains("[x]("));
     let html = views::render("profile/12", &[("format".into(), "html".into())], &profile(&list, "12").unwrap()).0;
     assert!(html.contains("&lt;b&gt;hi&lt;/b&gt;"));
+}
+#[test]
+fn rank_evidence_leads_to_the_page_containing_the_row() {
+    let list = catalogue();
+    let mut repo = lookup(&list, "14").unwrap();
+    repo.last_rank = 51;
+    assert_eq!(record(repo, false)["board_url"], "https://risingrepos.com/days/2026-04-01/more/");
+    repo.last_rank = 50;
+    assert_eq!(record(repo, false)["board_url"], "https://risingrepos.com/days/2026-04-01/");
 }
 #[test]
 fn meaning_keeps_platforms_and_has_a_literal_option() {
