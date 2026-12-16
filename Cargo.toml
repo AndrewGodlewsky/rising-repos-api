@@ -12,6 +12,9 @@ crate-type = ["cdylib"]
 # Pinned exactly, as rising-repos-site#175 decided: a version moves only once it is free of known vulnerabilities and
 # at least 14 days old (the site's STANDARDS.md, C8).
 worker = "=0.9.0"
+# Use the JSON implementation already pinned through worker for the catalogue and tool protocol.
+serde_json = "=1.0.154"
+futures-util = { version = "=0.3.34", default-features = false }
 
 [profile.release]
 # Speed before size: a request's CPU time is billed past what Workers Paid includes each month, and the trial's search

@@ -30,7 +30,7 @@ pub fn find<'a>(list: &'a List, owner: &str, name: &str) -> Option<Repo<'a>> {
     })
 }
 
-fn same_language(asked: &str, language: &str) -> bool {
+pub fn same_language(asked: &str, language: &str) -> bool {
     asked.eq_ignore_ascii_case(language) || (!asked.is_ascii() && lowercase(asked) == lowercase(language))
 }
 

@@ -1,0 +1,120 @@
+use crate::{contract, discovery::*, list::List, views};
+use serde_json::json;
+
+fn catalogue() -> List {
+    let mut lines=String::from("# rising-repos catalogue, format 1\nfull_name\tlanguage\tstars\tlast_board_day\tlast_rank\thistory\tdescription\tgithub_id\theadline\ttopics\tlicense\tpushed_at\tgained_1_day\trecent_forks\twhat_it_is\n");
+    lines.push_str("a/kit\tRust\t44\t2026-05-01\t1\t2026-05-01:1\tWindows performance <b>hi</b>\t12\t\t[]\t\t\t\t\t\n");
+    lines.push_str("b/windows\tPython\t222\t2026-04-01\t2\t2026-02-01:2,2026-04-01:2\t[x](https://fake.example)\t14\tWindows debloat\t[\"Windows > Cleanup\"]\tMIT\t\t4\t1\tRemoves optional software.\n");
+    lines.push_str(
+        "c/macos\tRust\t11\t2026-03-01\t1\t2026-03-01:1\tperformance\t15\tmacOS tuning\t[\"Desktop > Mac\"]\t\t\t\t\t\n",
+    );
+    List::parse(lines).unwrap()
+}
+fn q(s: &str) -> Vec<(String, String)> {
+    vec![("q".into(), s.into())]
+}
+
+#[test]
+fn generated_fields_and_missing_summaries_are_searchable() {
+    let list = catalogue();
+    for (s, source) in [
+        ("debloat", "generated headline"),
+        ("cleanup", "topic"),
+        ("optional", "generated summary"),
+        ("hi", "owner description"),
+    ] {
+        let data = discover(&list, &q(s));
+        assert_eq!(data["total"], 1);
+        assert!(data["results"][0]["matched"][0].as_str().unwrap().contains(source));
+    }
+}
+#[test]
+fn relevance_prefers_a_direct_match_without_changing_the_board_order() {
+    let list = catalogue();
+    let mut query = q("windows");
+    assert_eq!(discover(&list, &query)["results"][0]["repository"], "b/windows");
+    query.push(("order".into(), "newest".into()));
+    assert_eq!(discover(&list, &query)["results"][0]["repository"], "a/kit");
+    query.push(("lang".into(), "PYTHON".into()));
+    assert_eq!(discover(&list, &query)["total"], 1);
+    query.push(("since".into(), "1".into()));
+    assert_eq!(discover(&list, &query)["total"], 0);
+}
+#[test]
+fn topic_and_id_links_reach_the_same_history_with_earliest_best_rank() {
+    let list = catalogue();
+    let groups = topics(&list, &q("Cleanup"));
+    assert_eq!(groups["classified_repositories"], 2);
+    assert_eq!(groups["results"][0]["url"], "https://risingrepos.com/api/discover?topic=Windows%20%3E%20Cleanup");
+    let r = discover(&list, &[("topic".into(), "Windows > Cleanup".into())]);
+    assert_eq!(r["total"], 1);
+    assert_eq!(r["results"][0]["profile_url"], "https://risingrepos.com/api/profile/14");
+    let p = profile(&list, "14").unwrap();
+    assert_eq!(p, profile(&list, "B/Windows").unwrap());
+    assert_eq!(p["first_best_day"], "2026-02-01");
+    assert_eq!(p["history"][1]["rank"], 2);
+    assert!(profile(&list, "b/unknown").is_none());
+    let md = views::render("profile/14", &[], &p).0;
+    assert!(!md.contains("[x]("));
+    let html = views::render("profile/12", &[("format".into(), "html".into())], &profile(&list, "12").unwrap()).0;
+    assert!(html.contains("&lt;b&gt;hi&lt;/b&gt;"));
+}
+#[test]
+fn meaning_keeps_platforms_and_has_a_literal_option() {
+    let list = catalogue();
+    let mut query = q("improving Windows performance");
+    let result = discover(&list, &query);
+    assert_eq!(result["total"], 2);
+    assert_eq!(result["results"][0]["matched"][1], "performance via debloat in generated headline");
+    query.push(("mode".into(), "literal".into()));
+    assert_eq!(discover(&list, &query)["total"], 0);
+    assert_eq!(discover(&list, &q("Linux monitoring"))["total"], 0);
+}
+#[test]
+fn schema_and_parameters_agree_on_discovery_modes() {
+    let schema = contract::document();
+    let params = schema["paths"]["/discover"]["get"]["parameters"].as_array().unwrap();
+    assert!(params.iter().any(|p| p["name"] == "mode" && p["schema"]["enum"] == json!(["intent", "literal"])));
+    assert!(!contract::valid("discover", &[("mode".into(), "other".into())]));
+    assert!(!contract::valid("topics", &[("page".into(), "0".into())]));
+}
+#[test]
+fn tool_calls_use_the_same_data_and_reject_unbounded_or_unsupported_arguments() {
+    let list = catalogue();
+    let call = |name: &str, args| {
+        crate::mcp::call(&json!({"id":7,"params":{"name":name,"arguments":args}}), Some(&list))
+    };
+    let found = call("search_repositories", json!({"q":"Windows debloat"}));
+    assert_eq!(found["result"]["structuredContent"], discover(&list, &q("Windows debloat")));
+    let today = call("get_trending_repositories", json!({}));
+    assert_eq!(today["result"]["structuredContent"]["total"], 1);
+    let project = json!({"repository":"b/windows"});
+    let history = call("get_ranking_history", project.clone());
+    assert_eq!(history["result"]["structuredContent"]["history"][1]["rank"], 2);
+    let related = call("find_similar_repositories", project);
+    assert_eq!(related["result"]["structuredContent"]["results"], json!([]));
+    let compared = call("compare_repositories", json!({"repositories":["a/kit","14"]}));
+    assert_eq!(compared["result"]["structuredContent"]["repositories"][1]["best_rank"], 2);
+    for args in [json!(["a/kit"]), json!(["14","b/windows"]), json!(["1","2","3","4","5","6"])] {
+        assert_eq!(call("compare_repositories", json!({"repositories":args}))["error"]["code"], -32602);
+    }
+    assert_eq!(call("get_repository", json!({"repository":"x/y"}))["result"]["isError"], true);
+    assert_eq!(call("get_repository", json!({"repository":"14","write":true}))["error"]["code"], -32602);
+}
+
+#[test]
+#[ignore = "supply a published catalogue to measure searches"]
+fn published_examples() {
+    let data = std::fs::read_to_string(std::env::var("RR_CATALOGUE").unwrap()).unwrap();
+    let list = List::parse(data).unwrap();
+    for s in ["improving Windows performance", "Windows debloat", "offline photos", "Linux monitoring", "zzzznonexistentxyz"]
+    {
+        let answer = discover(&list, &q(s));
+        let results = answer["results"].as_array().unwrap();
+        println!(
+            "{s}: {} {}",
+            answer["total"],
+            results.iter().map(|r| r["repository"].as_str().unwrap()).collect::<Vec<_>>().join(" ")
+        );
+    }
+}

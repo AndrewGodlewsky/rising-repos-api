@@ -15,6 +15,46 @@ pub const FORMAT_LINE: &str = "# rising-repos list, format 1";
 /// The list's second line: the names of the fields of each line after it, in order.
 pub const FIELDS: [&str; 7] = ["full_name", "language", "stars", "last_board_day", "last_rank", "history", "description"];
 
+const CATALOGUE: &str = "# rising-repos catalogue, format 1";
+const EXTRA: &str = "github_id\theadline\ttopics\tlicense\tpushed_at\tgained_1_day\trecent_forks\twhat_it_is";
+
+/// The catalogue adds these to a board record. The original list stays small for cards and exact searches (#505).
+#[derive(Debug, PartialEq)]
+pub struct Detail {
+    pub id: u64,
+    headline: Range<usize>,
+    pub topics: Vec<String>,
+    pub license: String,
+    pub pushed_at: String,
+    pub gained: Option<i64>,
+    pub forks: Option<u64>,
+    summary: Range<usize>,
+    pub keywords: String,
+}
+
+impl Detail {
+    fn parse(rest: &str, start: usize) -> Result<Self, String> {
+        let fields: Vec<_> = rest.split('\t').collect();
+        let [id, headline, groups, license, pushed, gained, forks, summary] = fields.as_slice() else {
+            return Err("incomplete catalogue row".into());
+        };
+        let topics: Vec<String> = serde_json::from_str(groups).map_err(|_| "invalid topic names")?;
+        let headline_at = start + id.len() + 1;
+        let end = start + rest.len();
+        Ok(Self {
+            id: id.parse().map_err(|_| "invalid GitHub id")?,
+            headline: headline_at..headline_at + headline.len(),
+            keywords: lowercase(&format!("{headline}\t{}\t{summary}", topics.join(" "))),
+            topics,
+            license: license.to_string(),
+            pushed_at: pushed.to_string(),
+            gained: (!gained.is_empty()).then(|| gained.parse()).transpose().map_err(|_| "invalid gain")?,
+            forks: (!forks.is_empty()).then(|| forks.parse()).transpose().map_err(|_| "invalid forks")?,
+            summary: end - summary.len()..end,
+        })
+    }
+}
+
 /// The list, parsed: every repository in it, newest last board day first, then the better rank that day.
 pub struct List {
     text: String,
@@ -28,6 +68,7 @@ pub struct List {
 
 /// Where a repository's fields are in the list's text, and its figures.
 struct Row {
+    detail: Option<Box<Detail>>,
     full_name: Range<usize>,
     language: Range<usize>,
     stars: u64,
@@ -43,6 +84,9 @@ struct Row {
 /// One repository of the list, as the list's text says it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Repo<'a> {
+    pub detail: Option<&'a Detail>,
+    pub headline: &'a str,
+    pub summary: &'a str,
     pub full_name: &'a str,
     /// Empty when GitHub names no language.
     pub language: &'a str,
@@ -104,19 +148,35 @@ impl List {
             offset += line.len() + 1;
         }
         let refuse = |line: usize, what: String| ListError { line, what };
-        match lines.first().map(|range| &text[range.clone()]) {
-            Some(FORMAT_LINE) => {}
+        let catalogue = match lines.first().map(|range| &text[range.clone()]) {
+            Some(FORMAT_LINE) => false,
+            Some(CATALOGUE) => true,
             Some("") | None => return Err(refuse(1, "the list is empty".into())),
             Some(other) => return Err(refuse(1, format!("the list says {other:?}, and this service reads {FORMAT_LINE:?}"))),
+        };
+        let mut header = FIELDS.join("\t");
+        if catalogue {
+            header.push('\t');
+            header.push_str(EXTRA);
         }
-        if lines.get(1).map(|range| &text[range.clone()]) != Some(FIELDS.join("\t").as_str()) {
-            return Err(refuse(2, format!("the fields are not {}", FIELDS.join(", "))));
+        if lines.get(1).map(|range| &text[range.clone()]) != Some(&header) {
+            return Err(refuse(2, "unexpected field names".into()));
         }
-        let mut lower = String::with_capacity(text.len() / 2);
+        let mut lower = String::with_capacity(text.len() / if catalogue { 4 } else { 2 });
         let mut rows = Vec::with_capacity(lines.len());
         let mut days = Vec::new();
         for (index, line) in lines.iter().enumerate().skip(2) {
-            rows.push(row(&text, line.clone(), &mut lower, &mut days).map_err(|what| refuse(index + 1, what))?);
+            let mut base = line.clone();
+            let detail = if catalogue {
+                let at = text[line.clone()].match_indices('\t').nth(6).ok_or_else(|| refuse(index + 1, "short row".into()))?.0;
+                base.end = base.start + at;
+                Some(Box::new(
+                    Detail::parse(&text[base.end + 1..line.end], base.end + 1).map_err(|what| refuse(index + 1, what))?,
+                ))
+            } else { None };
+            let mut parsed = row(&text, base, &mut lower, &mut days).map_err(|what| refuse(index + 1, what))?;
+            parsed.detail = detail;
+            rows.push(parsed);
         }
         rows.sort_by(|a, b| b.day.cmp(&a.day).then(a.last_rank.cmp(&b.last_rank)));
         Ok(List { text, lower, rows, days })
@@ -138,9 +198,12 @@ impl List {
         self.rows.iter().map(|row| self.repo(row))
     }
 
-    fn repo<'a>(&'a self, row: &Row) -> Repo<'a> {
+    fn repo<'a>(&'a self, row: &'a Row) -> Repo<'a> {
         let text = |range: &Range<usize>| &self.text[range.clone()];
         Repo {
+            detail: row.detail.as_deref(),
+            headline: row.detail.as_ref().map_or("", |d| text(&d.headline)),
+            summary: row.detail.as_ref().map_or("", |d| text(&d.summary)),
             full_name: text(&row.full_name),
             language: text(&row.language),
             stars: row.stars,
@@ -193,6 +256,7 @@ fn row(text: &str, line: Range<usize>, lower: &mut String, days: &mut Vec<(u32, 
     lower.push(' ');
     lowercase_onto(lower, field(&description));
     Ok(Row {
+        detail: None,
         full_name,
         language,
         stars,

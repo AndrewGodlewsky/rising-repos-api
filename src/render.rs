@@ -220,7 +220,7 @@ fn json_string(text: &str) -> String {
 }
 
 /// `text` for a query string: every byte but a letter, a digit, and `-._~` written `%XX`.
-fn encode(text: &str) -> String {
+pub fn encode(text: &str) -> String {
     text.bytes()
         .map(|byte| match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => char::from(byte).to_string(),

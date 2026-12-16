@@ -365,6 +365,8 @@ dependencies = [
 name = "rising-repos-api"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
+ "serde_json",
  "worker",
 ]
 
