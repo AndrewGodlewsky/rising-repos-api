@@ -47,6 +47,10 @@ search and README cards still read the small list. A separate cache reads
 `/catalogue.tsv` from the same site on demand. Both refresh after ten minutes.
 The catalogue adds GitHub IDs, board facts, generated README text and topic
 paths (rising-repos-site#505 to #510). A numeric profile link survives a rename.
+Discovery and profiles give the most recent rank and the best rank separately.
+The best day is the first day at that rank. The dated links point at the
+continuation page for ranks after 50, including in the history, so a reader
+without scripts can verify the row (rising-repos-site#518).
 
 Discovery matches up to eight significant words across these fields. A match
 in a name counts more than one in a headline, then a topic, owner description

@@ -72,7 +72,7 @@ impl Page {
         self.line(
             "p",
             &format!(
-                "{} · {} stars · #{} on {} · {}",
+                "{} · {} stars · Last rank #{} on {} · {}",
                 if language.is_empty() { "Language unknown".into() } else { self.literal(language) },
                 r["stars"],
                 r["last_rank"],
@@ -80,16 +80,16 @@ impl Page {
                 self.link("GitHub", text(&r["github_url"]))
             ),
         );
+        self.line(
+            "p",
+            &format!(
+                "Best rank #{} · first reached on {} · GitHub ID {}",
+                r["best_rank"],
+                self.link(text(&r["first_best_day"]), text(&r["best_board_url"])),
+                r["github_id"]
+            ),
+        );
         if full {
-            self.line(
-                "p",
-                &format!(
-                    "Best rank #{} · first reached on {} · GitHub ID {}",
-                    r["best_rank"],
-                    text(&r["first_best_day"]),
-                    r["github_id"]
-                ),
-            );
             let mut facts = vec![];
             for (k, label) in [
                 ("license", "Licence"),
