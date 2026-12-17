@@ -2,6 +2,8 @@
 use crate::discovery::Query;
 use serde_json::{json, Value};
 
+pub const ORDERS: &[&str] = &["relevance", "newest", "name", "stars", "boards", "best"];
+
 pub fn valid(path: &str, query: &Query) -> bool {
     query.iter().enumerate().all(|(i, (key, v))| {
         if query[..i].iter().any(|p| p.0 == *key) {
@@ -15,7 +17,7 @@ pub fn valid(path: &str, query: &Query) -> bool {
             "since" if path == "discover" => n(),
             "lang" if path == "discover" => v.len() <= 80,
             "topic" if path == "discover" => v.len() <= 500,
-            "order" if path == "discover" => matches!(v.as_str(), "newest" | "relevance"),
+            "order" if path == "discover" => ORDERS.contains(&v.as_str()),
             "mode" if path == "discover" => matches!(v.as_str(), "literal" | "intent"),
             _ => false,
         }
@@ -30,7 +32,7 @@ fn parameter(name: &str, rich: bool) -> Value {
         "format" if rich => json!({"type":"string","enum":["md","html","json"],"default":"md"}),
         "format" => json!({"type":"string","enum":["md","json"],"default":"md"}),
         "mode" => json!({"type":"string","enum":["intent","literal"],"default":"intent"}),
-        "order" => json!({"type":"string","enum":["relevance","newest"],"default":"relevance"}),
+        "order" => json!({"type":"string","enum":ORDERS,"default":"relevance"}),
         "style" => json!({"type":"string","enum":["summit","switchback","plain"]}),
         "rank" => json!({"type":"string","enum":["show","hide"]}),
         "id" => json!({"type":"integer","minimum":1}),
@@ -43,7 +45,7 @@ fn parameter(name: &str, rich: bool) -> Value {
         "since" => "Restrict to the newest N board days with entries.",
         "page" => "One-based page of 20. Follow next until null.",
         "mode" => "Intent includes related terms. If no match covers all terms, relaxed is true for partial results and omitted lists each result's missing terms. Literal requires all original words.",
-        "order" => "Relevance breaks ties by newest board day and then by rank.",
+        "order" => "Sort all matches by relevance, latest appearance, name matches first, most stars, most board days or best rank. Ties keep the newest board day and then rank.",
         "id" => "Permanent numeric GitHub repository ID.",
         _ => name,
     };
@@ -99,7 +101,8 @@ pub fn document() -> Value {
         if path == "/discover" {
             schema["properties"]["relaxed"] = json!({"type":"boolean","description":"True only for partial matches."});
             schema["properties"]["results"]["items"]["properties"] =
-                json!({"omitted":{"type":"array","items":{"type":"string"}}});
+                json!({"omitted":{"type":"array","items":{"type":"string"}},"board_count":{"type":"integer","minimum":1}});
+            schema["properties"]["name_matches"] = json!({"type":"integer","description":"Total name matches for order=name."});
         }
         let mut content = json!({"text/markdown":{"schema":{"type":"string"}},"application/json":{"schema":schema}});
         if rich {

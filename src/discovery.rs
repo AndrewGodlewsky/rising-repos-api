@@ -46,7 +46,7 @@ pub fn record(repo: Repo, full: bool) -> Value {
         "github_url":format!("https://github.com/{name}"),
         "profile_url":format!("{BASE}/profile/{}",d.id),
         "board_url":board_url(repo.last_board_day,repo.last_rank),
-        "best_rank":rank,"first_best_day":day,"best_board_url":board_url(day,rank)
+        "best_rank":rank,"first_best_day":day,"best_board_url":board_url(day,rank),"board_count":repo.history.days().count()
     });
     if full {
         data["history"] = repo
@@ -300,8 +300,23 @@ pub fn discover(list: &List, query: &Query) -> Value {
             hits.push((found, repo));
         }
     }
-    if param(query, "order") != "newest" {
-        hits.sort_by_key(|hit| std::cmp::Reverse(hit.0.score));
+    // Sort the entire match set before taking a page. Stable ties keep board order (rising-repos-site#533).
+    use std::cmp::Reverse;
+    let mut name_matches = None;
+    match param(query, "order") {
+        "newest" => {}
+        "stars" => hits.sort_by_key(|(_, r)| Reverse(r.stars)),
+        "boards" => hits.sort_by_cached_key(|(_, r)| Reverse(r.history.days().count())),
+        "best" => hits.sort_by_cached_key(|(_, r)| r.history.best().map_or(r.last_rank, |(_, rank)| rank)),
+        "name" => {
+            let in_name = |r: &Repo| {
+                let name = r.haystack.split_once(' ').unwrap().0;
+                !words.is_empty() && words.iter().all(|word| name.contains(word))
+            };
+            hits.sort_by_key(|(_, r)| !in_name(r));
+            name_matches = Some(hits.iter().take_while(|(_, r)| in_name(r)).count());
+        }
+        _ => hits.sort_by_key(|hit| Reverse(hit.0.score)),
     }
     let total = hits.len();
     let results = hits
@@ -318,6 +333,9 @@ pub fn discover(list: &List, query: &Query) -> Value {
         })
         .collect();
     let mut answer = paging(list, "discover", query, ask.page, total, results);
+    if let Some(count) = name_matches {
+        answer["name_matches"] = json!(count);
+    }
     answer["relaxed"] = json!(total > 0 && allowance > 0);
     answer
 }
