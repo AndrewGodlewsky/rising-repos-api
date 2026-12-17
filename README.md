@@ -70,6 +70,12 @@ small vocabulary, including optimisation, monitoring, photos and backups.
 They run locally. There is no external model call. Try `mode=literal` for all
 the original words or `order=newest` to ignore relevance.
 
+Discovery sorts the whole result before taking a page (rising-repos-site#533).
+Use `order=name` for matches with every search term in the name first,
+`stars` for most stars, `boards` for most appearances or `best` for the
+lowest rank number. The name order reports `name_matches` across all pages.
+Each result's `board_count` covers its full history, even in a recent window.
+
 When there is no full match for an intent search, the service keeps the
 suggestions missing the fewest terms, up to one in three distinct words
 (rising-repos-site#516). Common platforms and deployment terms such as

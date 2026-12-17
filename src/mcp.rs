@@ -40,7 +40,7 @@ fn tools() -> Value {
                     json!({"type":"array","minItems":2,"maxItems":5,"uniqueItems":true,"items":{"type":"string","description":REPO,"minLength":1,"maxLength":150}})
                 }
                 "page" | "since" => json!({"type":"integer","minimum":1,"maximum":1000000}),
-                "order" => json!({"type":"string","enum":["relevance","newest"]}),
+                "order" => json!({"type":"string","enum":crate::contract::ORDERS}),
                 "mode" => json!({"type":"string","enum":["intent","literal"]}),
                 _ => json!({"type":"string","maxLength":match key{"topic"=>500,"lang"=>80,_=>100}}),
             };

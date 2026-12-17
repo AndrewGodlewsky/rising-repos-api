@@ -43,6 +43,34 @@ fn relevance_prefers_a_direct_match_without_changing_the_board_order() {
     assert_eq!(discover(&list, &query)["total"], 0);
 }
 #[test]
+fn archive_orders_apply_before_paging_and_count_every_board_day() {
+    let mut input = String::from(HEADER);
+    for rank in 1..=21 {
+        input.push_str(&format!(
+            "a/r{rank}\tRust\t{rank}\t2026-05-01\t{rank}\t2026-05-01:{rank}\tKit\t{rank}\t\t[]\t\t\t\t\t\n"
+        ));
+    }
+    input.push_str("b/kit\tRust\t20\t2026-04-30\t4\t2026-04-29:2,2026-04-30:4\tTool\t22\t\t[]\t\t\t\t\t\n");
+    let list = List::parse(input).unwrap();
+    for (order, first) in [("newest", "a/r1"), ("stars", "a/r21"), ("boards", "b/kit"), ("name", "b/kit"), ("best", "a/r1")] {
+        let mut query = q("kit");
+        query.push(("order".into(), order.into()));
+        assert!(contract::valid("discover", &query), "{order}");
+        let answer = discover(&list, &query);
+        assert_eq!(answer["results"][0]["repository"], first, "{order}");
+        assert_eq!(answer["results"][0]["board_count"], if first == "b/kit" { 2 } else { 1 });
+        if order == "best" {
+            assert_eq!(answer["results"][2]["repository"], "b/kit");
+        }
+        if order == "name" {
+            assert_eq!(answer["name_matches"], 1);
+            query.push(("page".into(), "2".into()));
+            assert_eq!(discover(&list, &query)["results"][0]["repository"], "a/r20");
+        }
+    }
+}
+
+#[test]
 fn a_subject_beyond_the_first_twenty_topics_can_be_followed_without_a_form() {
     let mut input = String::from(HEADER);
     for i in 1..=22 {
