@@ -5,6 +5,7 @@ Read public board data without a key or a script. Start with a question.
 - [What is rising in Python?](https://risingrepos.com/api/discover?lang=Python&since=1&order=newest)
 - [Which projects improve Windows performance?](https://risingrepos.com/api/discover?q=improving+Windows+performance)
 - [Which topics mention Windows?](https://risingrepos.com/api/topics?q=Windows)
+- [Which projects extract tables and parse layouts?](https://risingrepos.com/api/discover?topic=Document%20OCR%20%3E%20Table%20Extraction&topic=Document%20OCR%20%3E%20Layout%20Parsing)
 - [Browse topics by subject](https://risingrepos.com/api/topics?format=html)
 - [What does Flask do and when did it rank?](https://risingrepos.com/api/profile/pallets/flask)
 - [Which names and descriptions contain PDF?](https://risingrepos.com/api/search?q=pdf)
@@ -20,6 +21,8 @@ page for a page of 20. Use order=newest to sort by last appearance and rank,
 or mode=literal to require all the original terms. If no project matches every
 term in an intent search, partial matches can omit up to one word in three.
 Check relaxed and the omitted terms on each result before citing it.
+Repeat topic to select up to six subjects or full topic paths. Every selection
+must match, even when the service offers partial matches for the words.
 The original search only looks at
 names and descriptions. Follow next until it is null. Use format=json for
 data. Discovery, topics and profiles also accept format=html. Markdown is

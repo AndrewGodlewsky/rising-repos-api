@@ -4,8 +4,22 @@ use serde_json::{json, Value};
 
 pub const ORDERS: &[&str] = &["relevance", "newest", "name", "stars", "boards", "best"];
 
+// A summary has at most three topics. A trail can name each topic and its subject (#16).
+const TOPIC_LIMIT: usize = 6;
+const TOPIC_BYTES: usize = 500;
+
 pub fn valid(path: &str, query: &Query) -> bool {
+    let mut topics = 0;
     query.iter().enumerate().all(|(i, (key, v))| {
+        if key == "topic" && path == "discover" {
+            topics += 1;
+            // A reader can clear any one of the form's topic fields without clearing the others.
+            return topics <= TOPIC_LIMIT
+                && v.len() <= TOPIC_BYTES
+                && v.trim() == v
+                && !v.chars().any(char::is_control)
+                && (v.is_empty() || !query[..i].iter().any(|(k, t)| k == key && t.eq_ignore_ascii_case(v)));
+        }
         if query[..i].iter().any(|p| p.0 == *key) {
             return false;
         }
@@ -16,7 +30,6 @@ pub fn valid(path: &str, query: &Query) -> bool {
             "q" if matches!(path, "topics" | "discover") => v.chars().count() <= 100,
             "since" if path == "discover" => n(),
             "lang" if path == "discover" => v.len() <= 80,
-            "topic" if path == "discover" => v.len() <= 500,
             "order" if path == "discover" => ORDERS.contains(&v.as_str()),
             "mode" if path == "discover" => matches!(v.as_str(), "literal" | "intent"),
             _ => false,
@@ -25,6 +38,13 @@ pub fn valid(path: &str, query: &Query) -> bool {
 }
 
 fn parameter(name: &str, rich: bool) -> Value {
+    if name == "topic" {
+        return json!({
+            "name":name,"in":"query","required":false,"style":"form","explode":true,
+            "schema":{"type":"array","maxItems":TOPIC_LIMIT,"items":{"type":"string","maxLength":TOPIC_BYTES}},
+            "description":format!("Repeat topic for up to {TOPIC_LIMIT} distinct subjects or full topic paths. Every non-empty selection must match. Each value takes at most {TOPIC_BYTES} bytes.")
+        });
+    }
     let location = matches!(name, "owner" | "name" | "id");
     let schema = match name {
         "page" | "since" => json!({"type":"integer","minimum":1,"maximum":1000000}),
@@ -41,7 +61,6 @@ fn parameter(name: &str, rich: bool) -> Value {
     let description = match name {
         "q" => "All words, up to eight. The topic directory uses the full substring.",
         "lang" => "Primary language on the last appearance, case insensitive.",
-        "topic" => "Topic path or domain from the directory.",
         "since" => "Restrict to the newest N board days with entries.",
         "page" => "One-based page of 20. Follow next until null.",
         "mode" => "Intent includes related terms. If no match covers all terms, relaxed is true for partial results and omitted lists each result's missing terms. Literal requires all original words.",

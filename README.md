@@ -70,6 +70,18 @@ small vocabulary, including optimisation, monitoring, photos and backups.
 They run locally. There is no external model call. Try `mode=literal` for all
 the original words or `order=newest` to ignore relevance.
 
+Repeat `topic` on `/api/discover` to require every selection (#16). For example,
+`?topic=Document%20OCR%20%3E%20Table%20Extraction&topic=Document%20OCR%20%3E%20Layout%20Parsing`
+finds repositories assigned to both topics, even without search words. Each
+selection is a full topic path or a subject. One assignment can satisfy its
+own subject and path. These constraints also hold for partial text matches.
+
+A summary has up to three topics, so a request can name six selections
+including their subjects. Empty fields are ignored and count towards the six.
+Repeated non-empty values (ignoring ASCII case), surrounding whitespace,
+control characters and values over 500 UTF-8 bytes are invalid. The whole
+encoded query must still fit in 2,048 bytes. Other parameters occur once.
+
 Discovery sorts the whole result before taking a page (rising-repos-site#533).
 Use `order=name` for matches with every search term in the name first,
 `stars` for most stars, `boards` for most appearances or `best` for the

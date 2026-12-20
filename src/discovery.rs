@@ -272,7 +272,12 @@ pub fn discover(list: &List, query: &Query) -> Value {
     } else {
         ask.words
     };
-    let topic = param(query, "topic");
+    // Borrow the selections once. A repository must match them all before it can affect partial matches (#16).
+    let selected: Vec<&str> = query
+        .iter()
+        .filter(|(key, value)| key == "topic" && !value.is_empty())
+        .map(|(_, value)| value.as_str())
+        .collect();
     let since = ask.since.and_then(|n| list.oldest_of_newest_days(n));
     let mut hits = Vec::new();
     // Keep only the closest tier across the entire filtered catalogue. Finding a full match discards every
@@ -282,11 +287,13 @@ pub fn discover(list: &List, query: &Query) -> Value {
         if ask.lang.as_ref().is_some_and(|lang| !crate::search::same_language(lang, repo.language)) {
             continue;
         }
-        if !topic.is_empty()
+        if !selected.is_empty()
             && !repo.detail.is_some_and(|d| {
-                d.topics.iter().any(|t| {
-                    t.eq_ignore_ascii_case(topic)
-                        || t.split_once(" > ").is_some_and(|(domain, _)| domain.eq_ignore_ascii_case(topic))
+                selected.iter().all(|topic| {
+                    d.topics.iter().any(|t| {
+                        t.eq_ignore_ascii_case(topic)
+                            || t.split_once(" > ").is_some_and(|(domain, _)| domain.eq_ignore_ascii_case(topic))
+                    })
                 })
             })
         {
