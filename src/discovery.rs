@@ -250,6 +250,89 @@ fn paging(list: &List, path: &str, query: &Query, page: usize, total: usize, res
         "results":results})
 }
 
+// Bound the work and response to ten visible nodes and at most 45 connections (#17).
+pub const GRAPH_SIZE: usize = 10;
+const _: () = assert!(GRAPH_SIZE <= u16::BITS as usize);
+
+fn graph_label(path: &str, subjects: bool) -> &str {
+    if subjects {
+        path.split_once(" > ").map_or(path, |(name, _)| name)
+    } else {
+        path
+    }
+}
+
+fn graph(hits: &[(Evidence, Repo<'_>)], selected: &[&str], kind: &str, page: usize) -> Value {
+    use std::cmp::Reverse;
+    use std::collections::HashMap;
+
+    let subjects = kind == "subjects";
+    let mut counts = HashMap::new();
+    // Remembering the last matching row counts two paths under the same subject only once (#17).
+    for (row, (_, repo)) in hits.iter().enumerate() {
+        let Some(detail) = repo.detail else { continue };
+        for path in &detail.topics {
+            let (count, last) = counts.entry(graph_label(path, subjects)).or_insert((0usize, usize::MAX));
+            if *last != row {
+                *count += 1;
+                *last = row;
+            }
+        }
+    }
+    let mut choices: Vec<_> = counts
+        .into_iter()
+        .filter(|(name, _)| !selected.iter().any(|s| name.eq_ignore_ascii_case(graph_label(s, subjects))))
+        .map(|(name, (count, _))| (Reverse(count), name))
+        .collect();
+    let total = choices.len();
+    let start = (page - 1).saturating_mul(GRAPH_SIZE).min(total);
+    // Partition around the requested window. Only the visible choices need a complete order.
+    if start > 0 && start < total {
+        choices.select_nth_unstable(start);
+    }
+    let visible = &mut choices[start..];
+    if visible.len() > GRAPH_SIZE {
+        visible.select_nth_unstable(GRAPH_SIZE);
+    }
+    let end = visible.len().min(GRAPH_SIZE);
+    let visible = &mut visible[..end];
+    visible.sort_unstable();
+    let nodes: Vec<_> = visible.iter().map(|(Reverse(count), name)| json!({"topic":name,"count":count})).collect();
+
+    // A bit per visible label also deduplicates subjects. Count only pairs present together on one repository.
+    let mut shared = [[0usize; GRAPH_SIZE]; GRAPH_SIZE];
+    if nodes.len() > 1 {
+        let slots: HashMap<_, _> = visible.iter().enumerate().map(|(i, (_, name))| (*name, i)).collect();
+        for (_, repo) in hits {
+            let Some(detail) = repo.detail else { continue };
+            let mut mask = 0u16;
+            for path in &detail.topics {
+                if let Some(&slot) = slots.get(graph_label(path, subjects)) {
+                    mask |= 1 << slot;
+                }
+            }
+            while mask != 0 {
+                let i = mask.trailing_zeros() as usize;
+                mask &= mask - 1;
+                let mut rest = mask;
+                while rest != 0 {
+                    shared[i][rest.trailing_zeros() as usize] += 1;
+                    rest &= rest - 1;
+                }
+            }
+        }
+    }
+    let mut edges = Vec::new();
+    for (i, row) in shared.iter().enumerate() {
+        for (j, &count) in row.iter().enumerate().skip(i + 1) {
+            if count != 0 {
+                edges.push([i, j, count]);
+            }
+        }
+    }
+    json!({"kind":kind,"page":page,"page_size":GRAPH_SIZE,"total":total,"nodes":nodes,"edges":edges})
+}
+
 pub fn discover(list: &List, query: &Query) -> Value {
     let Route::Search(ask) = route("/api/search", query) else { unreachable!() };
     let intent = param(query, "mode") != "literal";
@@ -307,6 +390,13 @@ pub fn discover(list: &List, query: &Query) -> Value {
             hits.push((found, repo));
         }
     }
+    let connections = match param(query, "graph") {
+        kind @ ("subjects" | "topics") => {
+            let page = param(query, "graph_page").parse::<usize>().unwrap_or(1).max(1);
+            Some(graph(&hits, &selected, kind, page))
+        }
+        _ => None,
+    };
     // Sort the entire match set before taking a page. Stable ties keep board order (rising-repos-site#533).
     use std::cmp::Reverse;
     let mut name_matches = None;
@@ -340,6 +430,9 @@ pub fn discover(list: &List, query: &Query) -> Value {
         })
         .collect();
     let mut answer = paging(list, "discover", query, ask.page, total, results);
+    if let Some(data) = connections {
+        answer["graph"] = data;
+    }
     if let Some(count) = name_matches {
         answer["name_matches"] = json!(count);
     }
