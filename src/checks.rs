@@ -71,6 +71,84 @@ fn archive_orders_apply_before_paging_and_count_every_board_day() {
 }
 
 #[test]
+fn every_topic_must_match_before_ordering_and_paging() {
+    let mut input = String::from(HEADER);
+    for rank in 1..=23 {
+        let topics = match rank {
+            1 => r#"["Docs > Tables"]"#,
+            2 => r#"["Data > CSV & TSV"]"#,
+            _ => r#"["Data > CSV & TSV","Docs > Tables"]"#,
+        };
+        input.push_str(&format!(
+            "a/r{rank}\tRust\t{rank}\t2026-05-01\t{rank}\t2026-05-01:{rank}\tKit\t{rank}\t\t{topics}\t\t\t\t\t\n"
+        ));
+    }
+    let list = List::parse(input).unwrap();
+    let mut query = vec![
+        ("topic".into(), "docs > tables".into()),
+        ("topic".into(), "Data > CSV & TSV".into()),
+        ("order".into(), "stars".into()),
+    ];
+    assert!(contract::valid("discover", &query));
+    let first = discover(&list, &query);
+    assert_eq!(first["total"], 21);
+    assert_eq!(first["results"][0]["repository"], "a/r23");
+    let url = "https://risingrepos.com/api/discover?topic=docs%20%3E%20tables&topic=Data%20%3E%20CSV%20%26%20TSV&order=stars";
+    assert_eq!(first["next"], format!("{url}&page=2"));
+    query.push(("page".into(), "2".into()));
+    let second = discover(&list, &query);
+    assert_eq!(second["previous"], url);
+    assert_eq!(second["results"].as_array().unwrap().len(), 1);
+    assert_eq!(second["results"][0]["repository"], "a/r3");
+    assert!(views::render("discover", &query, &second).0.contains(&format!("{url}&format=json&page=2")));
+    query.push(("format".into(), "html".into()));
+    let html = views::render("discover", &query, &second).0;
+    assert!(html.contains(r#"name="topic" value="docs &gt; tables""#));
+    assert!(html.contains(r#"name="topic" value="Data &gt; CSV &amp; TSV""#));
+}
+
+#[test]
+fn a_subject_and_its_path_can_share_an_assignment_but_partial_text_cannot_waive_a_topic() {
+    let list = catalogue();
+    let mut query = q("windows optional clutter");
+    query.push(("topic".into(), "Windows".into()));
+    query.push(("topic".into(), "Windows > Cleanup".into()));
+    let answer = discover(&list, &query);
+    assert_eq!(answer["relaxed"], true);
+    assert_eq!(answer["total"], 1);
+    query.push(("topic".into(), "Desktop".into()));
+    assert_eq!(discover(&list, &query)["total"], 0);
+    query.pop();
+    query.push(("lang".into(), "Rust".into()));
+    assert_eq!(discover(&list, &query)["total"], 0);
+    query.pop();
+    query.push(("since".into(), "1".into()));
+    assert_eq!(discover(&list, &query)["total"], 0);
+    assert_eq!(discover(&list, &[("topic".into(), String::new())])["total"], 3);
+}
+
+#[test]
+fn only_discovery_topics_can_repeat_and_the_trail_is_bounded() {
+    let topic = |s: &str| ("topic".to_owned(), s.to_owned());
+    let mut selection = vec![topic("A"), topic("B"), topic("C"), topic("A > X"), topic("B > Y"), topic("C > Z")];
+    assert!(contract::valid("discover", &selection));
+    assert!(!contract::valid("topics", &selection));
+    selection.push(topic("D"));
+    assert!(!contract::valid("discover", &selection));
+    assert!(!contract::valid("discover", &[topic("Windows"), topic("windows")]));
+    assert!(!contract::valid("discover", &[topic("A"), topic(" ")]));
+    assert!(!contract::valid("discover", &[topic("A"), topic("B\nC")]));
+    assert!(!contract::valid("discover", &[topic("A"), topic(&"é".repeat(251))]));
+    assert!(!contract::valid("discover", &[("q".into(), "a".into()), ("q".into(), "b".into())]));
+    let api = contract::document();
+    let params = api["paths"]["/discover"]["get"]["parameters"].as_array().unwrap();
+    let topics = params.iter().find(|p| p["name"] == "topic").unwrap();
+    assert_eq!(topics["schema"]["type"], "array");
+    assert_eq!(topics["schema"]["maxItems"], 6);
+    assert_eq!(topics["explode"], true);
+}
+
+#[test]
 fn a_subject_beyond_the_first_twenty_topics_can_be_followed_without_a_form() {
     let mut input = String::from(HEADER);
     for i in 1..=22 {

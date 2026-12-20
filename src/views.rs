@@ -180,6 +180,9 @@ pub fn render(path: &str, q: &Query, data: &Value) -> (String, &'static str) {
                     escape(param(q, "lang")),
                     escape(param(q, "topic"))
                 );
+                for (_, topic) in q.iter().filter(|(key, _)| key == "topic").skip(1) {
+                    p.body += &format!(r#"<label>And topic<input name="topic" value="{}"></label>"#, escape(topic));
+                }
                 for key in ["since", "order", "mode"] {
                     if !param(q, key).is_empty() {
                         p.body += &format!(r#"<input type="hidden" name="{key}" value="{}">"#, escape(param(q, key)));
