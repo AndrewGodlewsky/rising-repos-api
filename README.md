@@ -106,6 +106,33 @@ or tune individual applications. This measures recall on one question, not
 precision. “Linux monitoring” returned 221, “offline photos” 164 and the
 invented control word none. Check claims on GitHub before recommending a tool.
 
+### Exploring the matches
+
+Add `format=json&graph=subjects` to `/api/discover` for subject counts, or
+`format=json&graph=topics` for full paths (#17). The optional `graph` counts
+distinct matching repositories across all result pages. A repository in
+two topics under one subject counts once for that subject. Repositories
+without topics still appear in ordinary results.
+
+Each node has a `topic` to append as another `topic` parameter and a `count`.
+The full path distinguishes labels shared by different subjects. Already
+selected choices are left out. Narrowing to a node with a positive count
+retains that many matches on the same catalogue. Even for partial results,
+at least one match from the best available tier survives, and narrowing
+cannot introduce a better one. A new text search or a different filter
+can change that tier.
+
+Nodes are ordered by decreasing count, then by name. Use `graph_page`
+starting at 1 to see the remaining choices until `page * page_size` in
+`graph` reaches its `total`. This leaves the repository page unchanged.
+Each edge is `[i, j, count]` for two zero-based indices in this page of
+nodes and the number of matching repositories shared by both.
+
+Ordinary discovery skips the graph. A graph request counts labels on the
+final matches and partitions them to sort only the ten displayed choices.
+A second pass over those matches counts only pairs among those choices,
+so an answer has at most 45 edges. Neither pass fetches another page.
+
 ## Connecting an MCP client
 
 Use Streamable HTTP at `https://risingrepos.com/api/mcp` with no key

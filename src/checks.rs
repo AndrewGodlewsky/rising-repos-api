@@ -149,6 +149,105 @@ fn only_discovery_topics_can_repeat_and_the_trail_is_bounded() {
 }
 
 #[test]
+fn connections_count_all_matches_once_before_paging_and_ignore_the_result_order() {
+    let mut input = String::from(HEADER);
+    for rank in 1..=22 {
+        let topics = match rank {
+            21 => r#"["Docs > Tables","Docs > Layout","Data > CSV"]"#,
+            22 => "[]",
+            _ => r#"["Docs > Tables"]"#,
+        };
+        input.push_str(&format!(
+            "a/r{rank}\tRust\t{rank}\t2026-05-01\t{rank}\t2026-05-01:{rank}\tKit\t{rank}\t\t{topics}\t\t\t\t\t\n"
+        ));
+    }
+    let list = List::parse(input).unwrap();
+    let mut query = vec![("format".into(), "json".into())];
+    let plain = discover(&list, &query);
+    assert!(plain.get("graph").is_none());
+    query.push(("graph".into(), "subjects".into()));
+    let first = discover(&list, &query);
+    assert_eq!(first["total"], 22);
+    assert_eq!(first["results"], plain["results"]);
+    let graph = &first["graph"];
+    assert_eq!(graph["nodes"], json!([{"topic":"Docs","count":21},{"topic":"Data","count":1}]));
+    assert_eq!(graph["edges"], json!([[0, 1, 1]]));
+    for order in contract::ORDERS {
+        let mut next = query.clone();
+        next.push(("page".into(), "2".into()));
+        next.push(("order".into(), (*order).into()));
+        assert_eq!(discover(&list, &next)["graph"], *graph);
+    }
+    query[1].1 = "topics".into();
+    query.push(("topic".into(), "DOCS > TABLES".into()));
+    let narrowed = discover(&list, &query);
+    assert_eq!(narrowed["graph"]["nodes"], json!([{"topic":"Data > CSV","count":1},{"topic":"Docs > Layout","count":1}]));
+    assert_eq!(narrowed["graph"]["edges"], json!([[0, 1, 1]]));
+    query.push(("topic".into(), "Data > CSV".into()));
+    assert_eq!(discover(&list, &query)["total"], 1);
+}
+
+#[test]
+fn graph_pages_are_disjoint_and_independent_of_result_pages() {
+    let mut input = String::from(HEADER);
+    for rank in 1..=12 {
+        input.push_str(&format!(
+            "a/r{rank}\tRust\t42\t2026-05-01\t{rank}\t2026-05-01:{rank}\tKit\t{rank}\t\t[\"Tools > App {rank:02}\"]\t\t\t\t\t\n"
+        ));
+    }
+    let list = List::parse(input).unwrap();
+    let mut query = vec![("format".into(), "json".into()), ("graph".into(), "topics".into())];
+    let first = discover(&list, &query);
+    assert_eq!(first["graph"]["total"], 12);
+    assert_eq!(first["graph"]["nodes"].as_array().unwrap().len(), 10);
+    assert_eq!(first["graph"]["nodes"][9]["topic"], "Tools > App 10");
+    assert_eq!(first["graph"]["edges"], json!([]));
+    query.push(("graph_page".into(), "2".into()));
+    assert!(contract::valid("discover", &query));
+    let next = discover(&list, &query);
+    assert_eq!(next["results"], first["results"]);
+    assert_eq!(next["graph"]["nodes"], json!([{"topic":"Tools > App 11","count":1},{"topic":"Tools > App 12","count":1}]));
+    query[2].1 = "1000000".into();
+    assert_eq!(discover(&list, &query)["graph"]["nodes"], json!([]));
+}
+
+#[test]
+fn graph_counts_follow_the_final_text_matches_and_hard_filters() {
+    let list = catalogue();
+    let mut query = q("windows optional clutter");
+    query.extend([("format".into(), "json".into()), ("graph".into(), "topics".into())]);
+    let found = discover(&list, &query);
+    assert_eq!(found["relaxed"], true);
+    assert_eq!(found["graph"]["nodes"], json!([{"topic":"Windows > Cleanup","count":1}]));
+    for (key, value) in [("lang", "Rust"), ("since", "1"), ("topic", "Desktop"), ("mode", "literal")] {
+        query.push((key.into(), value.into()));
+        let data = discover(&list, &query);
+        assert_eq!(data["total"], 0);
+        assert_eq!(data["graph"]["nodes"], json!([]));
+        assert_eq!(data["graph"]["edges"], json!([]));
+        query.pop();
+    }
+}
+
+#[test]
+fn only_json_discovery_accepts_a_graph_and_its_own_page() {
+    let mut query = vec![("graph".to_owned(), "topics".to_owned())];
+    assert!(!contract::valid("discover", &query));
+    query.push(("format".into(), "json".into()));
+    assert!(contract::valid("discover", &query));
+    assert!(!contract::valid("topics", &query));
+    query[0].1 = "unknown".into();
+    assert!(!contract::valid("discover", &query));
+    query[0].1 = "subjects".into();
+    assert!(contract::valid("discover", &query));
+    query.push(("graph_page".into(), "0".into()));
+    assert!(!contract::valid("discover", &query));
+    query.remove(0);
+    query[1].1 = "1".into();
+    assert!(!contract::valid("discover", &query));
+}
+
+#[test]
 fn a_subject_beyond_the_first_twenty_topics_can_be_followed_without_a_form() {
     let mut input = String::from(HEADER);
     for i in 1..=22 {

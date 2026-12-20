@@ -7,6 +7,7 @@ Read public board data without a key or a script. Start with a question.
 - [Which topics mention Windows?](https://risingrepos.com/api/topics?q=Windows)
 - [Which projects extract tables and parse layouts?](https://risingrepos.com/api/discover?topic=Document%20OCR%20%3E%20Table%20Extraction&topic=Document%20OCR%20%3E%20Layout%20Parsing)
 - [Browse topics by subject](https://risingrepos.com/api/topics?format=html)
+- [Which topics occur together among PDF results?](https://risingrepos.com/api/discover?q=pdf&format=json&graph=topics)
 - [What does Flask do and when did it rank?](https://risingrepos.com/api/profile/pallets/flask)
 - [Which names and descriptions contain PDF?](https://risingrepos.com/api/search?q=pdf)
 - [What is the rank history alone?](https://risingrepos.com/api/repo/pallets/flask)
@@ -23,6 +24,9 @@ term in an intent search, partial matches can omit up to one word in three.
 Check relaxed and the omitted terms on each result before citing it.
 Repeat topic to select up to six subjects or full topic paths. Every selection
 must match, even when the service offers partial matches for the words.
+For JSON discovery, graph=subjects or graph=topics returns counts across all
+matches. Use graph_page for the next ten choices. Edges list two zero-based
+node indices on that page and the number of repositories they share.
 The original search only looks at
 names and descriptions. Follow next until it is null. Use format=json for
 data. Discovery, topics and profiles also accept format=html. Markdown is
