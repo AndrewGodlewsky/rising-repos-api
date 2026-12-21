@@ -194,6 +194,17 @@ Worker reads the cached catalogue once and holds at most ten candidates.
 An empty `topics` means no topics were assigned. Otherwise an empty
 `results` means no other repository shares one. An unknown ID gives 404.
 
+## Recording misses
+
+Discovery, the original search, the `search_repositories` tool, and
+repository lookups that answer 404 each record one anonymised data point
+in Workers Analytics Engine after the answer is sent (#26). Only searches
+with no or partial results keep their scrubbed words. No address, cookie,
+header or other identifier of a visitor is read. A missing binding or a
+failed write changes nothing in the answer. [docs/telemetry.md](docs/telemetry.md)
+lists the fields, the scrubbing rules, how to enable the binding, and the
+queries for the most common misses over seven or thirty days.
+
 ## Why a repository of its own
 
 The site's repository takes a daily data push that can change any file in it but a workflow, so its deploy uploads
