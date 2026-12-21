@@ -46,7 +46,7 @@ pub fn record(repo: Repo, full: bool) -> Value {
         "github_url":format!("https://github.com/{name}"),
         "profile_url":format!("{BASE}/profile/{}",d.id),
         "board_url":board_url(repo.last_board_day,repo.last_rank),
-        "best_rank":rank,"first_best_day":day,"best_board_url":board_url(day,rank),"board_count":repo.history.days().count()
+        "best_rank":rank,"first_best_day":day,"best_board_url":board_url(day,rank),"board_count":repo.appearances
     });
     if full {
         data["history"] = repo
@@ -408,12 +408,15 @@ pub fn discover(list: &List, query: &Query) -> Value {
         .map(|(_, value)| value.as_str())
         .collect();
     let since = ask.since.and_then(|n| list.oldest_of_newest_days(n));
+    let mut filters = crate::filters::Filters::new(list, query, since);
+    let counting = filters.as_ref().is_some_and(|f| f.counting);
     let mut hits = Vec::new();
     // Keep only the closest tier across the entire filtered catalogue. Finding a full match discards every
     // suggestion, including those on later pages. Short queries cannot become one-word searches.
-    let mut allowance = if intent { words.len() / 3 } else { 0 };
-    for repo in list.repos().take_while(|r| since.is_none_or(|day| r.last_board_day >= day)) {
-        if ask.lang.as_ref().is_some_and(|lang| !crate::search::same_language(lang, repo.language)) {
+    let maximum = if intent { words.len() / 3 } else { 0 };
+    let mut allowance = maximum;
+    for repo in list.repos().take_while(|r| counting || since.is_none_or(|day| r.last_board_day >= day)) {
+        if !counting && ask.lang.as_ref().is_some_and(|lang| !crate::search::same_language(lang, repo.language)) {
             continue;
         }
         if !selected.is_empty()
@@ -428,7 +431,19 @@ pub fn discover(list: &List, query: &Query) -> Value {
         {
             continue;
         }
-        if let Some(found) = evidence(repo, &words, intent, allowance) {
+        // Count each alternative with the same text rules a new search for it would use (#22).
+        let choices = if let Some(f) = &filters {
+            let Some(row) = f.choices(repo) else { continue };
+            Some(row)
+        } else {
+            None
+        };
+        if let Some(found) = evidence(repo, &words, intent, if counting { maximum } else { allowance }) {
+            if let (Some(f), Some(row)) = (&mut filters, choices) {
+                if !f.retain(row, found.omitted.len()) || found.omitted.len() > allowance {
+                    continue;
+                }
+            }
             if found.omitted.len() < allowance {
                 allowance = found.omitted.len();
                 hits.clear();
@@ -449,8 +464,8 @@ pub fn discover(list: &List, query: &Query) -> Value {
     match param(query, "order") {
         "newest" => {}
         "stars" => hits.sort_by_key(|(_, r)| Reverse(r.stars)),
-        "boards" => hits.sort_by_cached_key(|(_, r)| Reverse(r.history.days().count())),
-        "best" => hits.sort_by_cached_key(|(_, r)| r.history.best().map_or(r.last_rank, |(_, rank)| rank)),
+        "boards" => hits.sort_by_key(|(_, r)| Reverse(r.appearances)),
+        "best" => hits.sort_by_key(|(_, r)| r.best_rank),
         "name" => {
             let in_name = |r: &Repo| {
                 let name = r.haystack.split_once(' ').unwrap().0;
@@ -476,6 +491,9 @@ pub fn discover(list: &List, query: &Query) -> Value {
         })
         .collect();
     let mut answer = paging(list, "discover", query, ask.page, total, results);
+    if let Some(f) = filters.filter(|f| f.counting) {
+        answer["facets"] = f.totals();
+    }
     if let Some(data) = connections {
         answer["graph"] = data;
     }

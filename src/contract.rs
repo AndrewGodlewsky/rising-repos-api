@@ -33,6 +33,16 @@ pub fn valid(path: &str, query: &Query) -> bool {
             "q" if matches!(path, "topics" | "discover") => v.chars().count() <= 100,
             "since" if path == "discover" => n(),
             "lang" if path == "discover" => v.len() <= 80,
+            "facets" if path == "discover" => v == "1" && param(query, "format") == "json",
+            "age" if path == "discover" => crate::filters::AGES.contains(&v.as_str()),
+            "band" if path == "discover" => {
+                v == "unknown" || (!v.is_empty() && v.len() <= 80 && v.chars().all(|c| c.is_ascii_digit() || "k+,–".contains(c)))
+            }
+            "license" if path == "discover" => {
+                !v.is_empty() && v.len() <= 100 && v.bytes().all(|b| b.is_ascii_alphanumeric() || b".+-".contains(&b))
+            }
+            "best" if path == "discover" => v.parse().is_ok_and(|n| crate::filters::BEST.contains(&n)),
+            "appearances" if path == "discover" => v.parse().is_ok_and(|n| crate::filters::APPEARANCES.contains(&n)),
             "graph" if path == "discover" => {
                 matches!(v.as_str(), "subjects" | "topics") && param(query, "format") == "json"
             }
@@ -56,6 +66,10 @@ fn parameter(name: &str, rich: bool) -> Value {
     let schema = match name {
         "page" | "since" | "graph_page" => json!({"type":"integer","minimum":1,"maximum":1000000}),
         "graph" => json!({"type":"string","enum":["subjects","topics"]}),
+        "facets" => json!({"type":"string","enum":["1"]}),
+        "age" => json!({"type":"string","enum":crate::filters::AGES}),
+        "best" => json!({"type":"integer","enum":crate::filters::BEST}),
+        "appearances" => json!({"type":"integer","enum":crate::filters::APPEARANCES}),
         "q" => json!({"type":"string","maxLength":100}),
         "format" if rich => json!({"type":"string","enum":["md","html","json"],"default":"md"}),
         "format" => json!({"type":"string","enum":["md","json"],"default":"md"}),
@@ -73,6 +87,12 @@ fn parameter(name: &str, rich: bool) -> Value {
         "page" => "One-based page of 20. Follow next until null.",
         "graph" => "With format=json, count subjects or full topic paths across all matches before paging.",
         "graph_page" => "One-based page of graph choices. Requires graph and leaves the result page unchanged.",
+        "facets" => "With format=json, count each choice across all results, replacing only its own filter.",
+        "age" => "UTC days old at the last appearance: 90d is 0 to 90, 1y is 91 to 365, older is over 365, or unknown.",
+        "band" => "Published star band label on the last appearance, or unknown.",
+        "license" => "Licence on the last appearance, NOASSERTION for unidentified or unknown for absent.",
+        "best" => "Best rank at or above this position over all board days.",
+        "appearances" => "Minimum number of appearances over all board days.",
         "mode" => "Intent includes related terms. If no match covers all terms, relaxed is true for partial results and omitted lists each result's missing terms. Literal requires all original words.",
         "order" => "Sort all matches by relevance, latest appearance, name matches first, most stars, most board days or best rank. Ties keep the newest board day and then rank.",
         "id" => "Permanent numeric GitHub repository ID.",
@@ -88,7 +108,7 @@ pub fn document() -> Value {
             "/discover",
             "discoverRepositories",
             "Search names, descriptions, summaries and topics. Empty criteria list the archive.",
-            "q lang topic mode order since page graph graph_page format",
+            "q lang topic mode order since page graph graph_page facets band license age best appearances format",
         ),
         ("/topics", "listTopics", "Browse the assigned topics and counts.", "q page format"),
         ("/related/{id}", "getRelatedRepositories", "Find up to ten other repositories by shared topic count.", "id"),
@@ -129,6 +149,10 @@ pub fn document() -> Value {
             });
         }
         if path == "/discover" {
+            schema["properties"]["facets"] = json!({
+                "type":"object","description":"Counts by filter and choice. Empty key clears this filter. Omitted choices count as zero. Age and band require catalogue format 2.",
+                "additionalProperties":{"type":"object","additionalProperties":{"type":"integer","minimum":0}}
+            });
             schema["properties"]["graph"] = json!({
                 "type":"object","required":["kind","total","page","page_size","nodes","edges"],
                 "properties":{

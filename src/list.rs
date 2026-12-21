@@ -16,6 +16,7 @@ pub const FORMAT_LINE: &str = "# rising-repos list, format 1";
 pub const FIELDS: [&str; 7] = ["full_name", "language", "stars", "last_board_day", "last_rank", "history", "description"];
 
 const CATALOGUE: &str = "# rising-repos catalogue, format 1";
+const CATALOGUE_V2: &str = "# rising-repos catalogue, format 2";
 const EXTRA: &str = "github_id\theadline\ttopics\tlicense\tpushed_at\tgained_1_day\trecent_forks\twhat_it_is";
 
 /// The catalogue adds these to a board record. The original list stays small for cards and exact searches (#505).
@@ -25,6 +26,8 @@ pub struct Detail {
     headline: Range<usize>,
     pub topics: Vec<String>,
     pub license: String,
+    pub star_band: String,
+    pub age_days: Option<u32>,
     pub pushed_at: String,
     pub gained: Option<i64>,
     pub forks: Option<u64>,
@@ -33,20 +36,31 @@ pub struct Detail {
 }
 
 impl Detail {
-    fn parse(rest: &str, start: usize) -> Result<Self, String> {
-        let fields: Vec<_> = rest.split('\t').collect();
+    fn parse(rest: &str, start: usize, dated: bool, day: &str) -> Result<Self, String> {
+        // The older catalogue may still be cached when Search adds the two new menus (#22).
+        let (details, created, band) = if dated {
+            let mut pieces = rest.rsplitn(3, '\t');
+            let band = pieces.next().unwrap_or_default();
+            let created = pieces.next().ok_or("missing creation time")?;
+            (pieces.next().ok_or("missing catalogue details")?, created, band)
+        } else {
+            (rest, "", "")
+        };
+        let fields: Vec<_> = details.split('\t').collect();
         let [id, headline, groups, license, pushed, gained, forks, summary] = fields.as_slice() else {
             return Err("incomplete catalogue row".into());
         };
         let topics: Vec<String> = serde_json::from_str(groups).map_err(|_| "invalid topic names")?;
         let headline_at = start + id.len() + 1;
-        let end = start + rest.len();
+        let end = start + details.len();
         Ok(Self {
             id: id.parse().map_err(|_| "invalid GitHub id")?,
             headline: headline_at..headline_at + headline.len(),
             keywords: lowercase(&format!("{headline}\t{}\t{summary}", topics.join(" "))),
             topics,
             license: license.to_string(),
+            star_band: band.to_string(),
+            age_days: crate::filters::age_days(created, day),
             pushed_at: pushed.to_string(),
             gained: (!gained.is_empty()).then(|| gained.parse()).transpose().map_err(|_| "invalid gain")?,
             forks: (!forks.is_empty()).then(|| forks.parse()).transpose().map_err(|_| "invalid forks")?,
@@ -57,6 +71,7 @@ impl Detail {
 
 /// The list, parsed: every repository in it, newest last board day first, then the better rank that day.
 pub struct List {
+    pub dated: bool,
     text: String,
     /// Each repository's name and description, lowercased, one after another.
     lower: String,
@@ -76,6 +91,8 @@ struct Row {
     /// The day as a number, 20261126, so that the order compares numbers.
     day: u32,
     last_rank: u32,
+    best_rank: u32,
+    appearances: usize,
     history: Range<usize>,
     description: Range<usize>,
     haystack: Range<usize>,
@@ -93,6 +110,8 @@ pub struct Repo<'a> {
     pub stars: u64,
     pub last_board_day: &'a str,
     pub last_rank: u32,
+    pub best_rank: u32,
+    pub appearances: usize,
     /// Every board day it was on, with its rank there, oldest first.
     pub history: History<'a>,
     pub description: &'a str,
@@ -148,9 +167,10 @@ impl List {
             offset += line.len() + 1;
         }
         let refuse = |line: usize, what: String| ListError { line, what };
-        let catalogue = match lines.first().map(|range| &text[range.clone()]) {
-            Some(FORMAT_LINE) => false,
-            Some(CATALOGUE) => true,
+        let (catalogue, dated) = match lines.first().map(|range| &text[range.clone()]) {
+            Some(FORMAT_LINE) => (false, false),
+            Some(CATALOGUE) => (true, false),
+            Some(CATALOGUE_V2) => (true, true),
             Some("") | None => return Err(refuse(1, "the list is empty".into())),
             Some(other) => return Err(refuse(1, format!("the list says {other:?}, and this service reads {FORMAT_LINE:?}"))),
         };
@@ -158,6 +178,9 @@ impl List {
         if catalogue {
             header.push('\t');
             header.push_str(EXTRA);
+            if dated {
+                header.push_str("\tcreated_at\tstar_band");
+            }
         }
         if lines.get(1).map(|range| &text[range.clone()]) != Some(&header) {
             return Err(refuse(2, "unexpected field names".into()));
@@ -167,19 +190,21 @@ impl List {
         let mut days = Vec::new();
         for (index, line) in lines.iter().enumerate().skip(2) {
             let mut base = line.clone();
-            let detail = if catalogue {
+            if catalogue {
                 let at = text[line.clone()].match_indices('\t').nth(6).ok_or_else(|| refuse(index + 1, "short row".into()))?.0;
                 base.end = base.start + at;
-                Some(Box::new(
-                    Detail::parse(&text[base.end + 1..line.end], base.end + 1).map_err(|what| refuse(index + 1, what))?,
-                ))
-            } else { None };
+            }
+            let start = base.end + 1;
             let mut parsed = row(&text, base, &mut lower, &mut days).map_err(|what| refuse(index + 1, what))?;
-            parsed.detail = detail;
+            if catalogue {
+                let day = &text[parsed.last_board_day.clone()];
+                let detail = Detail::parse(&text[start..line.end], start, dated, day).map_err(|what| refuse(index + 1, what))?;
+                parsed.detail = Some(Box::new(detail));
+            }
             rows.push(parsed);
         }
         rows.sort_by(|a, b| b.day.cmp(&a.day).then(a.last_rank.cmp(&b.last_rank)));
-        Ok(List { text, lower, rows, days })
+        Ok(List { dated, text, lower, rows, days })
     }
 
     #[cfg(test)]
@@ -209,6 +234,8 @@ impl List {
             stars: row.stars,
             last_board_day: text(&row.last_board_day),
             last_rank: row.last_rank,
+            best_rank: row.best_rank,
+            appearances: row.appearances,
             history: History(text(&row.history)),
             description: text(&row.description),
             haystack: &self.lower[row.haystack.clone()],
@@ -242,10 +269,15 @@ fn row(text: &str, line: Range<usize>, lower: &mut String, days: &mut Vec<(u32, 
     let day = day_number(field(&last_board_day)).ok_or_else(|| format!("last_board_day is {:?}", field(&last_board_day)))?;
     let seen = field(&history);
     let mut at = history.start;
+    // Save both facts while validating the history. Counting choices then needs no second read (#22).
+    let mut best_rank = u32::MAX;
+    let mut appearances = 0;
     for one in seen.split(',') {
-        let (day, number) = day_and_rank(one)
-            .and_then(|(day, _)| Some((day, day_number(day)?)))
+        let (day, number, position) = day_and_rank(one)
+            .and_then(|(day, position)| Some((day, day_number(day)?, position)))
             .ok_or_else(|| format!("history is {seen:?}, not board days and ranks"))?;
+        best_rank = best_rank.min(position);
+        appearances += 1;
         if let Err(place) = days.binary_search_by_key(&number, |(known, _)| *known) {
             days.insert(place, (number, at..at + day.len()));
         }
@@ -263,6 +295,8 @@ fn row(text: &str, line: Range<usize>, lower: &mut String, days: &mut Vec<(u32, 
         last_board_day,
         day,
         last_rank: u32::try_from(rank).map_err(|_| format!("last_rank is {rank}"))?,
+        best_rank,
+        appearances,
         history,
         description,
         haystack: haystack_start..lower.len(),
