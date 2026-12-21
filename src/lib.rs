@@ -14,6 +14,7 @@ mod render;
 mod retrieval;
 mod route;
 mod search;
+mod telemetry;
 mod views;
 
 use std::cell::RefCell;
@@ -58,7 +59,7 @@ thread_local! {
 type Store = &'static std::thread::LocalKey<RefCell<Cache>>;
 
 #[event(fetch)]
-async fn fetch(request: Request, _env: Env, context: Context) -> Result<Response> {
+async fn fetch(request: Request, env: Env, context: Context) -> Result<Response> {
     let url = request.url()?;
     let path = url.path().strip_prefix("/api/").unwrap_or("unknown");
     if path.is_empty() || url.path() == "/api" {
@@ -111,10 +112,14 @@ async fn fetch(request: Request, _env: Env, context: Context) -> Result<Response
             Plan::Wait => Delay::from(WAIT_STEP).await,
         }
     }
-    store.with(|cache| {
+    // What the answer says about a miss, recorded after it is sent and never from the request itself (#26).
+    let mut event = None;
+    let response = store.with(|cache| {
         let cache = cache.borrow();
         if let Some(call) = rpc {
-            return mcp::respond(mcp::call(&call, cache.list()), 200);
+            let reply = mcp::call(&call, cache.list());
+            event = telemetry::tool(&call, &reply);
+            return mcp::respond(reply, 200);
         }
         let Some(list) = cache.list() else {
             // A reader who follows a card's link is led home all the same; only what an agent asks for says that the
@@ -135,18 +140,25 @@ async fn fetch(request: Request, _env: Env, context: Context) -> Result<Response
                 Some(key) => match discovery::profile(list, key) {
                     Some(data) => data,
                     None => {
-                        return answer(r#"{"error":"Repository not found in the archive."}"#.into(), render::JSON, 404, &[])
+                        event = Some(telemetry::missing("profile", key));
+                        return answer(r#"{"error":"Repository not found in the archive."}"#.into(), render::JSON, 404, &[]);
                     }
                 },
                 None if path == "topics" => discovery::topics(list, &query),
-                None => discovery::discover(list, &query),
+                None => {
+                    let data = discovery::discover(list, &query);
+                    event = Some(telemetry::discovery("discover", &query, &data));
+                    data
+                }
             };
             let (body, kind) = views::render(path, &query, &data);
             return answer(body, kind, 200, &[("Content-Security-Policy", views::POLICY)]);
         }
         match &route {
             Route::Search(asked) => {
-                let (body, kind) = render::search_answer(&search::search(list, asked), asked, SEARCH_URL);
+                let found = search::search(list, asked);
+                event = Some(telemetry::search(&query, found.len()));
+                let (body, kind) = render::search_answer(&found, asked, SEARCH_URL);
                 answer(body, kind, 200, &[])
             }
             Route::Repo { owner, name, json } => match search::find(list, owner, name) {
@@ -154,7 +166,10 @@ async fn fetch(request: Request, _env: Env, context: Context) -> Result<Response
                     let (body, kind) = render::repo_answer(&repo, *json);
                     answer(body, kind, 200, &[])
                 }
-                None => answer(render::repo_not_found(owner, name), MARKDOWN, 404, &[]),
+                None => {
+                    event = Some(telemetry::missing("repo", &format!("{owner}/{name}")));
+                    answer(render::repo_not_found(owner, name), MARKDOWN, 404, &[])
+                }
             },
             Route::Badge { owner, name, style, show_rank } => {
                 let drawn = search::find(list, owner, name)
@@ -170,7 +185,11 @@ async fn fetch(request: Request, _env: Env, context: Context) -> Result<Response
             Route::Go { owner, name } => redirect(render::go(Some(list), owner, name)),
             Route::NotFound => answer(render::not_found(), MARKDOWN, 404, &[]),
         }
-    })
+    });
+    if let Some(event) = event {
+        telemetry::emit(&env, &context, event);
+    }
+    response
 }
 
 fn now_ms() -> f64 {
