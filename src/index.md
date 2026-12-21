@@ -27,6 +27,10 @@ must match, even when the service offers partial matches for the words.
 For JSON discovery, graph=subjects or graph=topics returns counts across all
 matches. Use graph_page for the next ten choices. Edges list two zero-based
 node indices on that page and the number of repositories they share.
+Use format=json&facets=1 to count the alternatives for each filter across
+all pages. An empty key clears just that filter. The band, license and age
+apply at each repository's last appearance. Use best for a top rank and
+appearances for a minimum board count over its entire history.
 The original search only looks at
 names and descriptions. Follow next until it is null. Use format=json for
 data. Discovery, topics and profiles also accept format=html. Markdown is

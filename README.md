@@ -133,6 +133,32 @@ final matches and partitions them to sort only the ten displayed choices.
 A second pass over those matches counts only pairs among those choices,
 so an answer has at most 45 edges. Neither pass fetches another page.
 
+### Counting filter choices
+
+Add `format=json&facets=1` to a discovery request to count all the filter
+choices in the same pass as the search (#22). For example, with `lang=Go`
+and `license=MIT`, the Rust count includes only MIT projects. The empty
+key in each group counts results with that filter cleared. Each choice
+keeps every other constraint and has its own closest tier of text matches.
+The counts span every result page. An absent choice in a group means zero.
+The graph and the result list use all the selected constraints.
+
+- `lang`, `license` and `band` refer to the last board day each repository
+  appeared on. Use the published star band label, such as `1k–3k` or
+  `30k+` (encode the plus as `%2B`). A missing band or licence is
+  `unknown`. GitHub's `NOASSERTION` stays distinct.
+- `age` counts UTC calendar days from creation to that same board day.
+  Choose `90d` for 0 to 90 days, `1y` for 91 to 365, `older` for more than
+  365 or `unknown` for a missing age.
+- `since` counts the newest board days with entries. Counts are given for
+  7, 30 and 90. The best rank (`best` of 10, 50 or 100) and minimum
+  `appearances` (2, 5 or 10) refer to the whole history, even in a window.
+
+Catalogue format 2 appends `created_at` and `star_band` after `what_it_is`.
+Either field may be empty. The Worker still reads format 1 and omits the
+age and band groups until the catalogue refreshes. The small list used for
+cards and the original search keeps its existing format.
+
 ## Connecting an MCP client
 
 Use Streamable HTTP at `https://risingrepos.com/api/mcp` with no key

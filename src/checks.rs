@@ -381,6 +381,126 @@ fn partial_results_keep_filters_platforms_and_a_minimum_of_two_distinct_terms() 
 }
 
 #[test]
+fn counts_replace_only_their_own_filter_across_all_pages_and_keep_the_same_graph() {
+    let mut input = HEADER.replace("format 1", "format 2").replace("what_it_is\n", "what_it_is\tcreated_at\tstar_band\n");
+    for n in 1..=24 {
+        let (lang, license, creation, band) = match n {
+            1 => ("Rust", "MIT", "2024-01-01T23:59:59Z", "1k–5k"),
+            2 => ("Rust", "MIT", "2024-01-02T00:00:00Z", "1k–5k"),
+            3 => ("Rust", "Apache-2.0", "2024-04-01T00:00:00Z", "1k–5k"),
+            4 => ("Go", "MIT", "2024-04-01T00:00:00Z", "1k–5k"),
+            5 => ("Rust", "", "", ""),
+            _ => ("Rust", "MIT", "2024-04-01T00:00:00Z", "5k+"),
+        };
+        let topic = if n == 24 { "Tools > Extra" } else { "Tools > Build" };
+        input.push_str(&format!(
+            "a/r{n}\t{lang}\t5000\t2024-04-01\t{n}\t2024-01-01:1,2024-04-01:{n}\tbuild\t{n}\t\t[\"{topic}\"]\t{license}\t\t\t\t\t{creation}\t{band}\n"
+        ));
+    }
+    let list = List::parse(input).unwrap();
+    let mut query = vec![("format".into(), "json".into()), ("facets".into(), "1".into()), ("graph".into(), "topics".into())];
+    let answer = discover(&list, &query);
+    assert_eq!(answer["results"].as_array().unwrap().len(), 20);
+    assert_eq!(answer["facets"]["license"]["MIT"], 22);
+    assert_eq!(answer["facets"]["age"]["90d"], 22);
+    assert_eq!(answer["facets"]["age"]["1y"], 1);
+    assert_eq!(answer["facets"]["age"]["unknown"], 1);
+    assert_eq!(answer["facets"]["band"]["unknown"], 1);
+    assert_eq!(answer["facets"]["license"]["unknown"], 1);
+    for (key, value) in [("since", "1"), ("best", "10"), ("appearances", "2"), ("lang", "Rust"), ("license", "MIT"), ("age", "90d")] {
+        query.push((key.into(), value.into()));
+    }
+    assert!(contract::valid("discover", &query));
+    let answer = discover(&list, &query);
+    assert_eq!(answer["total"], 20);
+    assert_eq!(answer["facets"]["band"]["5k+"], 19);
+    assert_eq!(answer["facets"]["lang"]["Go"], 1);
+    assert_eq!(answer["facets"]["license"]["Apache-2.0"], 1);
+    assert_eq!(answer["facets"]["age"][""], 21);
+    assert_eq!(answer["graph"]["nodes"][0]["count"], 19);
+    query.push(("band".into(), "1k–5k".into()));
+    let only = discover(&list, &query);
+    assert_eq!(only["total"], 1);
+    assert_eq!(only["results"][0]["github_id"], 2);
+    assert_eq!(only["graph"]["nodes"][0]["count"], 1);
+    assert_eq!(only["facets"]["band"]["5k+"], 19);
+    query.last_mut().unwrap().1 = "unknown".into();
+    let none = discover(&list, &query);
+    assert_eq!(none["total"], 0);
+    assert_eq!(none["graph"]["nodes"], json!([]));
+    assert_eq!(none["facets"]["band"][""], 20);
+}
+
+#[test]
+fn the_old_catalogue_does_not_invent_ages_or_bands_and_each_choice_has_its_own_text_matches() {
+    let list = catalogue();
+    let mut query = q("windows optional clutter");
+    assert!(discover(&list, &query).get("facets").is_none());
+    query.extend([("format".into(), "json".into()), ("facets".into(), "1".into()), ("lang".into(), "Rust".into())]);
+    let answer = discover(&list, &query);
+    assert_eq!(answer["total"], 0);
+    assert_eq!(answer["facets"]["lang"]["Python"], 1);
+    assert!(answer["facets"].get("age").is_none());
+    assert!(answer["facets"].get("band").is_none());
+    assert_eq!(discover(&list, &[("appearances".into(), "2".into())])["total"], 1);
+    assert_eq!(discover(&list, &[("age".into(), "90d".into())])["total"], 0);
+    for (key, value) in [("best", "0"), ("age", "7"), ("appearances", "-1"), ("facets", "1"), ("license", "a/b")] {
+        assert!(!contract::valid("discover", &[(key.into(), value.into())]));
+    }
+    assert!(!contract::valid("topics", &[("best".into(), "10".into())]));
+}
+
+#[test]
+fn a_full_match_in_one_language_keeps_the_partial_choice_in_another() {
+    let mut input = String::from(HEADER);
+    for (rank, lang, words) in [(1, "Rust", "map coffee shops"), (2, "Go", "map coffee")] {
+        input.push_str(&format!(
+            "x/r{rank}\t{lang}\t500\t2025-01-01\t{rank}\t2025-01-01:{rank}\t{words}\t{rank}\t\t[]\tMIT\t\t\t\t\n"
+        ));
+    }
+    let list = List::parse(input).unwrap();
+    let mut query = q("map coffee shops");
+    query.extend([("format".into(), "json".into()), ("facets".into(), "1".into())]);
+    let data = discover(&list, &query);
+    assert_eq!(data["total"], 1);
+    assert_eq!(data["facets"]["lang"], json!({"":1,"Go":1,"Rust":1}));
+    query.push(("lang".into(), "Go".into()));
+    assert_eq!(discover(&list, &query)["relaxed"], true);
+}
+
+#[test]
+fn the_board_window_changes_membership_but_keeps_the_whole_history() {
+    let mut input = String::from(HEADER);
+    for n in 1..=10 {
+        let first = if n == 10 { "2025-01-01:8," } else { "" };
+        input.push_str(&format!(
+            "x/r{n}\tRust\t500\t2025-01-{n:02}\t101\t{first}2025-01-{n:02}:101\tx\t{n}\t\t[]\tMIT\t\t\t\t\n"
+        ));
+    }
+    let list = List::parse(input).unwrap();
+    let mut query = vec![("format".into(), "json".into()), ("facets".into(), "1".into()), ("since".into(), "7".into())];
+    let data = discover(&list, &query);
+    assert_eq!(data["total"], 7);
+    assert_eq!(data["facets"]["since"], json!({"":10,"7":7,"30":10,"90":10}));
+    assert_eq!(data["facets"]["best"], json!({"":7,"10":1,"50":1,"100":1}));
+    assert_eq!(data["facets"]["appearances"], json!({"":7,"2":1}));
+    query.push(("best".into(), "10".into()));
+    assert_eq!(discover(&list, &query)["results"][0]["repository"], "x/r10");
+    query.push(("appearances".into(), "5".into()));
+    assert_eq!(discover(&list, &query)["total"], 0);
+}
+
+#[test]
+fn age_is_in_utc_calendar_days_and_never_guessed() {
+    use crate::filters::age_days;
+    assert_eq!(age_days("2024-01-01T23:59:59Z", "2025-01-01"), Some(366));
+    assert_eq!(age_days("2024-02-29T03:00:00+00:00", "2025-02-28"), Some(365));
+    for invalid in ["", "2023-02-29T00:00:00Z", "2026-01-01T10:00:00Z", "2024-01-01"] {
+        assert_eq!(age_days(invalid, "2025-01-01"), None);
+    }
+}
+
+#[test]
 fn schema_and_parameters_agree_on_discovery_modes() {
     let schema = contract::document();
     assert_eq!(

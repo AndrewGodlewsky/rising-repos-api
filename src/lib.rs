@@ -7,6 +7,7 @@ mod card;
 mod checks;
 mod contract;
 mod discovery;
+mod filters;
 mod list;
 mod mcp;
 mod render;
