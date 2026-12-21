@@ -54,25 +54,23 @@ The write runs inside `ctx.waitUntil()` after the response is built. Without the
 The dataset's write call reports a failure as an error, which is ignored. Analytics Engine also documents that
 `writeDataPoint()` "will return immediately" and writes in the background.
 
-## Enabling it
+## The binding
 
-The code looks for a binding named `RETRIEVAL`. Until a deploy declares it, nothing is recorded and the service
-behaves exactly as before. The dataset needs no setup in the dashboard: Analytics Engine "datasets are created
-automatically the first time you write to them after defining the binding"
-([get started](https://developers.cloudflare.com/analytics/analytics-engine/get-started/)).
-
-The deploy in `.github/workflows/deploy.yml` passes its settings as flags and reads no Wrangler configuration. The
-binding therefore needs a configuration file at deploy time, for example:
+The code looks for a binding named `RETRIEVAL`. Without it, nothing is recorded and the service behaves exactly as
+before. The deploy's flags cannot declare a binding, so the deploy job in `.github/workflows/deploy.yml` writes this
+file just before deploying, and passes it with `--config`:
 
 ```toml
-# wrangler.toml
 [[analytics_engine_datasets]]
 binding = "RETRIEVAL"
 dataset = "rising_repos_api_retrieval"
 ```
 
-The build job would copy this file into `build/`, and the deploy step would add `--config build/wrangler.toml`.
-That change to the deploy is left for review. It is not part of this repository yet.
+A `--dry-run` of the pinned wrangler 4.155.0 with that file uploads the same bundle as without it and lists
+`env.RETRIEVAL (rising_repos_api_retrieval)` as the Worker's one binding. The dataset needs no setup in the
+dashboard: Analytics Engine "datasets are created automatically the first time you write to them after defining the
+binding" ([get started](https://developers.cloudflare.com/analytics/analytics-engine/get-started/)). To stop
+recording, remove that step and the `--config` flag.
 
 Limits ([limits](https://developers.cloudflare.com/analytics/analytics-engine/limits/)): one data point per answer is
 far inside 250 per invocation, 20 blobs, 16 KB of blobs and a 96-byte index. Data is kept for three months. Workers

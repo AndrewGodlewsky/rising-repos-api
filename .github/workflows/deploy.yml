@@ -74,6 +74,20 @@ jobs:
           name: worker
           path: build
 
+      - name: Name the Worker's bindings
+        # The flags below cannot declare a binding, so this file does, written
+        # here rather than taken from the artifact so that everything the
+        # deploy uses is still named in this workflow. RETRIEVAL is the
+        # Analytics Engine dataset of anonymised retrieval misses
+        # (docs/telemetry.md, #26). Analytics Engine creates the dataset on its
+        # first write.
+        run: |
+          cat > wrangler.toml <<'EOF'
+          [[analytics_engine_datasets]]
+          binding = "RETRIEVAL"
+          dataset = "rising_repos_api_retrieval"
+          EOF
+
       - name: Deploy to risingrepos.com/api/*
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -83,11 +97,13 @@ jobs:
         # stood on the --before date, as the site's deploy does. No package's
         # install script runs. Node is the runner image's own. The flags were
         # checked against `wrangler deploy --help` at 4.155.0, and the command
-        # bundles the Worker with --dry-run.
+        # bundles the Worker with --dry-run. With --config, the same dry run
+        # uploads the same bundle and lists env.RETRIEVAL as its one binding.
         run: >-
           npm exec --yes --ignore-scripts --before=2026-10-29
           --package=wrangler@4.155.0 --
           wrangler deploy build/index.js
+          --config wrangler.toml
           --name rising-repos-api
           --compatibility-date 2026-10-30
           --route "risingrepos.com/api/*"
