@@ -122,31 +122,6 @@ pub fn related(list: &List, key: &str) -> Option<Value> {
     Some(data)
 }
 
-// A weaker result can never silently lose the platform or deployment model the visitor asked for (#516).
-fn required(word: &str) -> bool {
-    matches!(
-        word,
-        "windows"
-            | "win11"
-            | "win10"
-            | "linux"
-            | "android"
-            | "ios"
-            | "mac"
-            | "macos"
-            | "ubuntu"
-            | "debian"
-            | "freebsd"
-            | "ipad"
-            | "iphone"
-            | "web"
-            | "self-hosted"
-            | "selfhosted"
-            | "offline"
-            | "local"
-    )
-}
-
 #[derive(Default)]
 struct Evidence {
     score: usize,
@@ -154,7 +129,8 @@ struct Evidence {
     omitted: Vec<String>,
 }
 
-fn evidence(repo: Repo, words: &[String], intent: bool, allowance: usize) -> Option<Evidence> {
+/// Literal evidence: every original word, found as written. Intent searches with words use `retrieval` instead.
+fn evidence(repo: Repo, words: &[String]) -> Option<Evidence> {
     let detail = repo.detail?;
     if words.is_empty() {
         return Some(Evidence::default());
@@ -173,76 +149,70 @@ fn evidence(repo: Repo, words: &[String], intent: bool, allowance: usize) -> Opt
     ];
     let mut score = 0;
     let mut why = Vec::new();
-    let mut omitted = Vec::new();
     for word in words {
         let mut best = None;
         for (source, text, weight) in sources {
-            if let Some(term) =
-                std::iter::once(word.as_str()).chain(alternatives(word, intent).iter().copied()).find(|&s| text.contains(s))
-            {
-                let points = weight + usize::from(term == word) * 2;
-                if best.is_none_or(|(n, _, _)| points > n) {
-                    best = Some((points, term, source));
+            if text.contains(word.as_str()) {
+                let points = weight + 2;
+                if best.is_none_or(|(n, _)| points > n) {
+                    best = Some((points, source));
                 }
                 if points >= 10 {
                     break;
                 }
             }
         }
-        let Some((points, term, source)) = best else {
-            if omitted.len() == allowance || required(word) {
-                return None;
-            }
-            omitted.push(word.clone());
-            continue;
-        };
+        let (points, source) = best?;
         score += points;
-        why.push(if word == term { format!("{word} in {source}") } else { format!("{word} via {term} in {source}") });
+        why.push(format!("{word} in {source}"));
     }
     if words.len() == 1 && (name == words[0] || name.split_once('/').is_some_and(|(_, n)| n == words[0])) {
         score += 20;
     }
     // A headline that explains the whole job is stronger evidence than unrelated mentions across several fields.
-    if words.len() > 1
-        && words.iter().all(|w| headline.contains(w) || alternatives(w, intent).iter().any(|term| headline.contains(term)))
-    {
+    if words.len() > 1 && words.iter().all(|w| headline.contains(w.as_str())) {
         score += 6;
-        if intent
-            && words.iter().any(|w| matches!(w.as_str(), "performance" | "faster"))
-            && alternatives("performance", true).iter().any(|term| headline.contains(term))
-        {
-            score += 6;
-            why.push("optimisation task in generated headline".into());
-        }
     }
-    if !omitted.is_empty() {
-        // Prefer a project classified for the job over one which mentions it in passing.
-        score += 5 * words.iter().filter(|word| topics.contains(word.as_str())).count();
-    }
-    Some(Evidence { score, why, omitted })
+    Some(Evidence { score, why, omitted: Vec::new() })
 }
 
-// Each related term can satisfy just its own concept. A separate platform, language or other word still has to match.
-fn alternatives(word: &str, intent: bool) -> &'static [&'static str] {
-    if !intent {
-        return &[];
-    }
-    match word {
-        "performance" | "faster" | "optimize" | "optimise" | "optimization" | "optimisation" => {
-            &["optimiz", "optimis", "tuning", "debloat", "bloatware", "tweak", "cleanup"]
-        }
-        "debloat" | "debloating" | "bloatware" => &["debloat", "bloatware", "uninstall"],
-        "cleanup" | "cleaning" => &["cleaner", "cleanup", "disk space", "junk files"],
-        "monitoring" | "monitor" => &["monitor", "observability", "metrics", "telemetry"],
-        "sync" | "synchronise" | "synchronize" => &["sync", "replication", "mirroring"],
-        "photos" | "pictures" | "images" => &["photo", "image", "picture"],
-        "documents" | "document" => &["document", "pdf"],
-        "offline" | "local" => &["offline", "on-device", "local-first", "runs locally"],
-        "self-hosted" | "selfhosted" => &["self-host", "self host", "selfhost"],
-        "backup" | "backups" => &["backup", "back up", "snapshot"],
-        "mac" | "macos" => &["macos", "mac os", "os x"],
-        _ => &[],
-    }
+/// The product an `X alternative` or `alternative to X` query names, which every result must mention (#24).
+fn anchor(raw: &[String]) -> Option<String> {
+    let clean: Vec<&str> = raw.iter().map(|s| s.trim_matches(['?', ',', '!', '"'])).collect();
+    let at = clean.iter().position(|w| matches!(*w, "alternative" | "alternatives" | "replacement" | "replacements"))?;
+    let named = match clean.get(at + 1) {
+        Some(&("to" | "for" | "of")) => clean.get(at + 2),
+        _ if at > 0 => clean.get(at - 1),
+        _ => clean.get(at + 1),
+    }?;
+    let generic = matches!(
+        *named,
+        "open"
+            | "source"
+            | "opensource"
+            | "open-source"
+            | "free"
+            | "foss"
+            | "libre"
+            | "good"
+            | "best"
+            | "better"
+            | "simple"
+            | "modern"
+            | "lightweight"
+            | "light"
+            | "fast"
+            | "small"
+            | "tiny"
+            | "minimal"
+            | "cheap"
+            | "private"
+            | "privacy"
+            | "an"
+            | "a"
+            | "the"
+    );
+    (!generic && !crate::retrieval::required(named)).then(|| named.to_string())
 }
 
 fn terms(words: Vec<String>) -> Vec<String> {
@@ -379,15 +349,196 @@ fn graph(hits: &[(Evidence, Repo<'_>)], selected: &[&str], kind: &str, page: usi
     json!({"kind":kind,"page":page,"page_size":GRAPH_SIZE,"total":total,"nodes":nodes,"edges":edges})
 }
 
+/// The hard filters a result must meet. With facets, the language and board window are counted instead (#22).
+#[derive(Clone, Copy)]
+struct Scope<'q> {
+    lang: Option<&'q str>,
+    since: Option<&'q str>,
+    selected: &'q [&'q str],
+    counting: bool,
+}
+
+impl Scope<'_> {
+    fn admits(&self, repo: Repo) -> bool {
+        let window = self.since.is_none_or(|day| repo.last_board_day >= day);
+        let language = self.lang.is_none_or(|lang| crate::search::same_language(lang, repo.language));
+        (self.counting || window && language) && in_topics(repo, self.selected)
+    }
+}
+
+/// A repository must match every selected topic or subject before it can affect partial matches (#16).
+fn in_topics(repo: Repo, selected: &[&str]) -> bool {
+    selected.is_empty()
+        || repo.detail.is_some_and(|d| {
+            selected.iter().all(|topic| {
+                d.topics.iter().any(|t| {
+                    t.eq_ignore_ascii_case(topic)
+                        || t.split_once(" > ").is_some_and(|(domain, _)| domain.eq_ignore_ascii_case(topic))
+                })
+            })
+        })
+}
+
+type Hits<'a> = Vec<(Evidence, Repo<'a>)>;
+
+/// Intent matches scored by BM25F, and the tier kept: 0 for full matches, 1 for partial ones (#24).
+///
+/// Every repository is read once. Those outside the filters only count towards each concept's document frequency,
+/// so that a filter never changes what a word is worth or which partial matches qualify.
+fn ranked<'a>(
+    list: &'a List,
+    index: &crate::retrieval::Index,
+    concepts: &[crate::retrieval::Concept],
+    scope: Scope,
+    filters: &mut Option<crate::filters::Filters<'a>>,
+) -> (Hits<'a>, usize) {
+    use crate::retrieval::{fields, idf, Matcher, QUORUM};
+    let mut df = vec![0u32; concepts.len()];
+    let mut rows = Vec::new();
+    let matcher = Matcher::new(concepts);
+    for doc in 0..list.len() {
+        // A repository the filter rules out matches no concept, so it changes neither a count nor a result.
+        if !matcher.admits(index, doc) {
+            continue;
+        }
+        let repo = list.repo_at(doc);
+        let Some(text) = fields(&repo) else { continue };
+        let mut choices = None;
+        let mut kept = scope.admits(repo);
+        if kept {
+            if let Some(f) = filters.as_ref() {
+                choices = f.choices(repo);
+                kept = choices.is_some();
+            }
+        }
+        let found = matcher.profile(&text, &index.avg, !kept);
+        for (c, n) in df.iter_mut().enumerate() {
+            *n += u32::from(found.mask & (1 << c) != 0);
+        }
+        if kept && found.mask != 0 {
+            rows.push((repo, choices, found));
+        }
+    }
+    let idf: Vec<f32> = df.iter().map(|&n| idf(index.documents, n)).collect();
+    let all = (1u16 << concepts.len()) - 1;
+    let required = concepts.iter().enumerate().filter(|(_, c)| c.required).fold(0u16, |m, (i, _)| m | 1 << i);
+    let mass = |mask: u16| idf.iter().enumerate().filter(|(i, _)| mask & (1 << i) != 0).map(|(_, v)| v).sum::<f32>();
+    let total = mass(all);
+    // A partial match keeps every required word, at least two distinct words, and enough of the query's rarer words.
+    let tier = |mask: u16| {
+        if mask == all {
+            Some(0)
+        } else if concepts.len() >= 3
+            && mask.count_ones() >= 2
+            && mask & required == required
+            && mass(mask) >= QUORUM * total
+        {
+            Some(1)
+        } else {
+            None
+        }
+    };
+    let mut best = usize::MAX;
+    let mut hits = Vec::new();
+    for (repo, choices, found) in rows {
+        let Some(t) = tier(found.mask) else { continue };
+        if let (Some(f), Some(row)) = (filters.as_mut(), choices) {
+            if !f.retain(row, t) {
+                continue;
+            }
+        }
+        if t > best {
+            continue;
+        }
+        if t < best {
+            best = t;
+            hits.clear();
+        }
+        let mut score = found.score(&idf);
+        // A one-word search for a project's own name finds that project first, whatever its punctuation.
+        let name = repo.full_name.split_once('/').map_or("", |(_, name)| name);
+        if let [concept] = concepts {
+            let name = crate::list::lowercase(name);
+            if name == concept.word || crate::retrieval::squash(&name) == crate::retrieval::squash(&concept.word) {
+                score += 2.0 * idf[0];
+            }
+        }
+        let (why, omitted) = found.explain(concepts);
+        hits.push((Evidence { score: (score * 1000.0) as usize, why, omitted }, repo));
+    }
+    (hits, if best == 1 { 1 } else { 0 })
+}
+
+/// How few direct matches leave room for neighbours, and how many neighbours join them (#24).
+const SPARSE: usize = 5;
+const SIBLINGS: usize = 5;
+
+/// Neighbours of a few full matches in one or two fine-grained topics, such as other API clients beside the one
+/// that names Postman. Each is ranked below every direct match, says which topic led to it, and lists its missing
+/// words: a topic alone does not confirm a feature.
+fn siblings<'a>(
+    list: &'a List,
+    hits: &[(Evidence, Repo<'a>)],
+    concepts: &[crate::retrieval::Concept],
+    scope: Scope,
+    filters: &Option<crate::filters::Filters<'a>>,
+) -> Hits<'a> {
+    use std::cmp::Reverse;
+    if hits.is_empty() || hits.len() > SPARSE {
+        return Vec::new();
+    }
+    let mut groups: Vec<&str> = Vec::new();
+    for (_, repo) in hits {
+        if let Some(first) = repo.detail.and_then(|d| d.topics.first()) {
+            if !groups.contains(&first.as_str()) {
+                groups.push(first);
+            }
+        }
+    }
+    if groups.is_empty() || groups.len() > 2 {
+        return Vec::new();
+    }
+    let index = list.index();
+    let matcher = crate::retrieval::Matcher::new(concepts);
+    let mut found = Vec::new();
+    for repo in list.repos() {
+        let Some(detail) = repo.detail else { continue };
+        let Some(at) = detail.topics.iter().position(|t| groups.contains(&t.as_str())) else { continue };
+        if hits.iter().any(|(_, hit)| hit.detail.is_some_and(|d| d.id == detail.id))
+            || !scope.admits(repo)
+            || filters.as_ref().is_some_and(|f| f.choices(repo).is_none())
+        {
+            continue;
+        }
+        let Some(text) = crate::retrieval::fields(&repo) else { continue };
+        let profile = matcher.profile(&text, &index.avg, false);
+        let rank = Reverse((profile.mask.count_ones(), at == 0, repo.stars));
+        found.push((rank, repo, profile, detail.topics[at].as_str()));
+    }
+    // Stable: equal neighbours keep the board order.
+    found.sort_by_key(|(key, ..)| *key);
+    found
+        .into_iter()
+        .take(SIBLINGS)
+        .map(|(_, repo, profile, group)| {
+            let (mut why, omitted) = profile.explain(concepts);
+            why.insert(0, format!("related via topic {group}"));
+            (Evidence { score: 0, why, omitted }, repo)
+        })
+        .collect()
+}
+
 pub fn discover(list: &List, query: &Query) -> Value {
     let Route::Search(ask) = route("/api/search", query) else { unreachable!() };
     let intent = param(query, "mode") != "literal";
+    let mut named = None;
     let words = if intent {
-        let raw = param(query, "q")
+        let raw: Vec<String> = param(query, "q")
             .split_whitespace()
             .filter(|s| s.chars().any(char::is_alphanumeric))
             .map(crate::list::lowercase)
             .collect();
+        named = anchor(&raw);
         let mut parsed = Vec::new();
         for word in terms(raw) {
             if !parsed.contains(&word) {
@@ -413,42 +564,37 @@ pub fn discover(list: &List, query: &Query) -> Value {
     let mut hits = Vec::new();
     // Keep only the closest tier across the entire filtered catalogue. Finding a full match discards every
     // suggestion, including those on later pages. Short queries cannot become one-word searches.
-    let maximum = if intent { words.len() / 3 } else { 0 };
-    let mut allowance = maximum;
-    for repo in list.repos().take_while(|r| counting || since.is_none_or(|day| r.last_board_day >= day)) {
-        if !counting && ask.lang.as_ref().is_some_and(|lang| !crate::search::same_language(lang, repo.language)) {
-            continue;
-        }
-        if !selected.is_empty()
-            && !repo.detail.is_some_and(|d| {
-                selected.iter().all(|topic| {
-                    d.topics.iter().any(|t| {
-                        t.eq_ignore_ascii_case(topic)
-                            || t.split_once(" > ").is_some_and(|(domain, _)| domain.eq_ignore_ascii_case(topic))
-                    })
-                })
-            })
-        {
-            continue;
-        }
-        // Count each alternative with the same text rules a new search for it would use (#22).
-        let choices = if let Some(f) = &filters {
-            let Some(row) = f.choices(repo) else { continue };
-            Some(row)
-        } else {
-            None
-        };
-        if let Some(found) = evidence(repo, &words, intent, if counting { maximum } else { allowance }) {
-            if let (Some(f), Some(row)) = (&mut filters, choices) {
-                if !f.retain(row, found.omitted.len()) || found.omitted.len() > allowance {
-                    continue;
+    let mut allowance = 0;
+    let lang = ask.lang.as_deref();
+    let mut concepts = Vec::new();
+    if intent && !words.is_empty() {
+        let index = list.index();
+        concepts = crate::retrieval::concepts(&words, named.as_deref(), list);
+        let found = ranked(list, index, &concepts, Scope { lang, since, selected: &selected, counting }, &mut filters);
+        (hits, allowance) = found;
+    } else {
+        for repo in list.repos().take_while(|r| counting || since.is_none_or(|day| r.last_board_day >= day)) {
+            if !counting && lang.is_some_and(|lang| !crate::search::same_language(lang, repo.language)) {
+                continue;
+            }
+            if !in_topics(repo, &selected) {
+                continue;
+            }
+            // Count each alternative with the same text rules a new search for it would use (#22).
+            let choices = if let Some(f) = &filters {
+                let Some(row) = f.choices(repo) else { continue };
+                Some(row)
+            } else {
+                None
+            };
+            if let Some(found) = evidence(repo, &words) {
+                if let (Some(f), Some(row)) = (&mut filters, choices) {
+                    if !f.retain(row, 0) {
+                        continue;
+                    }
                 }
+                hits.push((found, repo));
             }
-            if found.omitted.len() < allowance {
-                allowance = found.omitted.len();
-                hits.clear();
-            }
-            hits.push((found, repo));
         }
     }
     let connections = match param(query, "graph") {
@@ -458,6 +604,13 @@ pub fn discover(list: &List, query: &Query) -> Value {
         }
         _ => None,
     };
+    // Neighbours join after the graph, which counts direct matches only: following one of its topics adds a topic
+    // filter, which turns neighbours off, so its count must not include them.
+    let relevance = matches!(param(query, "order"), "" | "relevance");
+    if allowance == 0 && !counting && relevance && selected.is_empty() && !concepts.is_empty() {
+        let extra = siblings(list, &hits, &concepts, Scope { lang, since, selected: &selected, counting }, &filters);
+        hits.extend(extra);
+    }
     // Sort the entire match set before taking a page. Stable ties keep board order (rising-repos-site#533).
     use std::cmp::Reverse;
     let mut name_matches = None;
