@@ -4,6 +4,8 @@ Read public board data without a key or a script. Start with a question.
 
 - [What is rising in Python?](https://risingrepos.com/api/discover?lang=Python&since=1&order=newest)
 - [Which projects improve Windows performance?](https://risingrepos.com/api/discover?q=improving+Windows+performance)
+- [Which established and rising projects replace Notion?](https://risingrepos.com/api/discover?q=notion+alternative&view=tracks)
+- [Which self-hosted photo libraries, with summaries inline?](https://risingrepos.com/api/discover?q=self-hosted+photo+library&detail=full)
 - [Which topics mention Windows?](https://risingrepos.com/api/topics?q=Windows)
 - [Which projects extract tables and parse layouts?](https://risingrepos.com/api/discover?topic=Document%20OCR%20%3E%20Table%20Extraction&topic=Document%20OCR%20%3E%20Layout%20Parsing)
 - [Browse topics by subject](https://risingrepos.com/api/topics?format=html)
@@ -37,6 +39,21 @@ Use format=json&facets=1 to count the alternatives for each filter across
 all pages. An empty key clears just that filter. The band, license and age
 apply at each repository's last appearance. Use best for a top rank and
 appearances for a minimum board count over its entire history.
+Each result says whether it was on a board: source is board or established,
+and on_board is true or false. An established project is in the catalogue
+for its stars and was never on a board, so its board fields are null; do not
+quote a rank for it. Use scope=rising or scope=established to choose, or
+view=tracks for the first five of each side by side. since, best and
+appearances only match board entries. kind (library, cli, self-hosted-app,
+desktop-app, mobile-app, framework, plugin-or-extension, model-or-weights,
+curated-list, tutorial-or-book, template, other), platform and
+alternative_to narrow by what a project is, runs on and replaces, where the
+catalogue says.
+detail=full puts each summary, how it works, licence and last push in the
+result, ten a page. caveats on every result give push recency, licence
+category, archived, README language and board persistence, read from the
+catalogue. An empty, partial or broad answer opens with links that narrow it
+or drop one word or filter; follow them rather than guessing.
 The original search only looks at
 names and descriptions. Follow next until it is null. Use format=json for
 data. Discovery, topics and profiles also accept format=html. Markdown is

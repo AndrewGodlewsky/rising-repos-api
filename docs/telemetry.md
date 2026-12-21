@@ -28,8 +28,9 @@ One data point per answer from these endpoints:
 | `blob8` | The `owner/name` or ID asked for, scrubbed. Only for `not_found`. |
 | `double1` | The answer's total result count |
 
-A `hit` carries no query text at all. It only feeds the daily counts. The API has no `kind` or `scope` parameter, so
-neither is recorded.
+A `hit` carries no query text at all. It only feeds the daily counts. Discovery's `scope`, `kind`, `platform`,
+`alternative_to`, `detail` and `view` (#25) are not recorded: a miss under one of them keeps only its words,
+language and topics.
 
 ## What is never recorded
 
