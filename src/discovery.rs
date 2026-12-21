@@ -76,6 +76,52 @@ pub fn profile(list: &List, key: &str) -> Option<Value> {
     lookup(list, key).map(|r| record(r, true))
 }
 
+pub const RELATED_LIMIT: usize = 10;
+
+/// Keep only the ten best neighbours, in catalogue order within ties (#20). Both the tool and Search
+/// need the same topic paths. Only the final ten need a profile.
+pub fn similar(list: &List, repo: Repo) -> Value {
+    let mut hits: Vec<(Repo, Vec<&String>)> = Vec::with_capacity(RELATED_LIMIT);
+    if let Some(source) = repo.detail.filter(|d| !d.topics.is_empty()) {
+        for other in list.repos() {
+            let Some(info) = other.detail else { continue };
+            if info.id == source.id {
+                continue;
+            }
+            let matching = info.topics.iter().filter(|t| source.topics.contains(t));
+            let count = matching.clone().count();
+            if count == 0 {
+                continue;
+            }
+            let at = hits.partition_point(|(_, paths)| paths.len() >= count);
+            if at < RELATED_LIMIT {
+                if hits.len() == RELATED_LIMIT {
+                    hits.pop();
+                }
+                hits.insert(at, (other, matching.collect()));
+            }
+        }
+    }
+    let results: Vec<_> = hits
+        .into_iter()
+        .map(|(other, shared)| json!({"shared_topics":shared,"profile":record(other,false)}))
+        .collect();
+    json!({"repository":repo.full_name,"results":results,"as_of":list.oldest_of_newest_days(1)})
+}
+
+/// The numeric id survives a rename. Return the source topics too, so an empty list can be explained (#20).
+pub fn related(list: &List, key: &str) -> Option<Value> {
+    if !key.bytes().all(|b| b.is_ascii_digit()) || key.parse::<u64>().ok()? == 0 {
+        return None;
+    }
+    let repo = lookup(list, key)?;
+    let detail = repo.detail?;
+    let mut data = similar(list, repo);
+    data["github_id"] = json!(detail.id);
+    data["topics"] = json!(detail.topics);
+    Some(data)
+}
+
 // A weaker result can never silently lose the platform or deployment model the visitor asked for (#516).
 fn required(word: &str) -> bool {
     matches!(

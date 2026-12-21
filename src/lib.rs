@@ -68,6 +68,7 @@ async fn fetch(request: Request, _env: Env, context: Context) -> Result<Response
     let profile = path
         .strip_prefix("profile/")
         .filter(|key| !key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._/".contains(&b)));
+    let related = path.strip_prefix("related/");
     let rpc = if path == "mcp" {
         match mcp::receive(request).await? {
             Ok(call) => Some(call),
@@ -76,7 +77,7 @@ async fn fetch(request: Request, _env: Env, context: Context) -> Result<Response
     } else {
         None
     };
-    let discovery = matches!(path, "discover" | "topics") || profile.is_some() || rpc.is_some();
+    let discovery = matches!(path, "discover" | "topics") || profile.is_some() || related.is_some() || rpc.is_some();
     let (store, source) = if discovery { (&CATALOGUE, CATALOGUE_URL) } else { (&CACHE, LIST_URL) };
     if discovery && url.query().unwrap_or("").len() > 2048 {
         return answer("Query too long.".into(), MARKDOWN, 414, &[]);
@@ -122,6 +123,12 @@ async fn fetch(request: Request, _env: Env, context: Context) -> Result<Response
             };
         };
         if discovery {
+            if let Some(key) = related {
+                return match discovery::related(list, key) {
+                    Some(data) => answer(data.to_string(), render::JSON, 200, &[]),
+                    None => answer(r#"{"error":"Repository not found in the archive."}"#.into(), render::JSON, 404, &[]),
+                };
+            }
             let data = match profile {
                 Some(key) => match discovery::profile(list, key) {
                     Some(data) => data,
