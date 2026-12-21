@@ -138,29 +138,6 @@ fn key(value: &Value) -> Option<&str> {
     })
 }
 
-fn similar(list: &List, repo: crate::list::Repo) -> Value {
-    let mut hits = vec![];
-    if let Some(d) = repo.detail {
-        for other in list.repos() {
-            let Some(info) = other.detail else { continue };
-            if info.id == d.id {
-                continue;
-            }
-            let shared: Vec<_> = info.topics.iter().filter(|t| d.topics.contains(t)).collect();
-            if !shared.is_empty() {
-                hits.push((other, shared));
-            }
-        }
-    }
-    hits.sort_by_key(|(_, shared)| std::cmp::Reverse(shared.len()));
-    let results: Vec<_> = hits
-        .into_iter()
-        .take(10)
-        .map(|(other, shared)| json!({"shared_topics":shared,"profile":record(other,false)}))
-        .collect();
-    json!({"repository":repo.full_name,"results":results,"as_of":list.oldest_of_newest_days(1)})
-}
-
 pub fn call(msg: &Value, list: Option<&List>) -> Value {
     let id = &msg["id"];
     let params = &msg["params"];

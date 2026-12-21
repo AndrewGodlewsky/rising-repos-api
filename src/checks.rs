@@ -394,6 +394,55 @@ fn schema_and_parameters_agree_on_discovery_modes() {
     assert!(!contract::valid("topics", &[("page".into(), "0".into())]));
 }
 #[test]
+fn related_follows_the_id_and_keeps_the_first_ten_by_shared_topic_count() {
+    let mut text = String::from(HEADER);
+    for rank in 1..=14 {
+        let topics = match rank {
+            1 | 14 => r#"["Document OCR > Tables","File Conversion > CSV"]"#,
+            13 => r#"["Document OCR > Layout"]"#,
+            _ => r#"["Document OCR > Tables"]"#,
+        };
+        text.push_str(&format!(
+            "new/name{rank}\tRust\t2\t2026-05-01\t{rank}\t2026-05-01:{rank}\tTool\t{rank}\t\t{topics}\t\t\t\t\t\n"
+        ));
+    }
+    let renamed = List::parse(text.replace("new/name1\t", "later/moved\t")).unwrap();
+    let list = List::parse(text).unwrap();
+    let answer = related(&list, "1").unwrap();
+    assert_eq!(answer["repository"], "new/name1");
+    assert_eq!(answer["github_id"], 1);
+    let rows = answer["results"].as_array().unwrap();
+    let ids: Vec<_> = rows.iter().map(|row| row["profile"]["github_id"].as_u64().unwrap()).collect();
+    assert_eq!(ids, vec![14, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    assert_eq!(rows[0]["shared_topics"], json!(["Document OCR > Tables", "File Conversion > CSV"]));
+    assert_eq!(rows[1]["shared_topics"], json!(["Document OCR > Tables"]));
+    assert!(rows.iter().all(|row| row["profile"].get("history").is_none()));
+    let msg = json!({"id":7,"params":{"name":"find_similar_repositories","arguments":{"repository":"new/name1"}}});
+    assert_eq!(crate::mcp::call(&msg, Some(&list))["result"]["structuredContent"]["results"], answer["results"]);
+    assert_eq!(related(&renamed, "1").unwrap()["repository"], "later/moved");
+    assert_eq!(related(&renamed, "1").unwrap()["results"], answer["results"]);
+}
+
+#[test]
+fn related_distinguishes_no_topics_from_no_neighbours_and_unknown_ids() {
+    let list = catalogue();
+    for (key, topics) in [("12", json!([])), ("14", json!(["Windows > Cleanup"]))] {
+        let answer = related(&list, key).unwrap();
+        assert_eq!(answer["topics"], topics);
+        assert_eq!(answer["results"], json!([]));
+    }
+    for key in ["", "0", "+14", "b/windows", "14/extra", "999", "18446744073709551616"] {
+        assert!(related(&list, key).is_none());
+    }
+    assert!(contract::valid("related/14", &[]));
+    assert!(!contract::valid("related/14", &q("Windows")));
+    assert!(!contract::valid("related/14", &[("format".into(), "html".into())]));
+    let content = &contract::document()["paths"]["/related/{id}"]["get"]["responses"]["200"]["content"];
+    assert_eq!(content["application/json"]["schema"]["properties"]["results"]["maxItems"], 10);
+    assert_eq!(content.as_object().unwrap().len(), 1);
+}
+
+#[test]
 fn tool_calls_use_the_same_data_and_reject_unbounded_or_unsupported_arguments() {
     let list = catalogue();
     let call = |name: &str, args| crate::mcp::call(&json!({"id":7,"params":{"name":name,"arguments":args}}), Some(&list));

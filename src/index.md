@@ -32,6 +32,11 @@ names and descriptions. Follow next until it is null. Use format=json for
 data. Discovery, topics and profiles also accept format=html. Markdown is
 the default. Profile URLs with a numeric GitHub ID survive renames.
 
+Use the numeric GitHub ID in `/api/related/{id}` for up to ten other
+repositories with the most shared topics. This read takes no parameters
+and always returns JSON. Check the source's topics and each result's
+shared_topics and profile. The most shared topics come first.
+
 For example, open [Lift's profile](https://risingrepos.com/api/profile/datalab-to/lift)
 and compare last_rank on last_board_day with best_rank on first_best_day.
 Follow best_board_url to cite the row and profile_url for the full history.

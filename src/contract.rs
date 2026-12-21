@@ -9,6 +9,9 @@ const TOPIC_LIMIT: usize = 6;
 const TOPIC_BYTES: usize = 500;
 
 pub fn valid(path: &str, query: &Query) -> bool {
+    if path.starts_with("related/") {
+        return query.is_empty();
+    }
     let mut topics = 0;
     query.iter().enumerate().all(|(i, (key, v))| {
         if key == "topic" && path == "discover" {
@@ -88,6 +91,7 @@ pub fn document() -> Value {
             "q lang topic mode order since page graph graph_page format",
         ),
         ("/topics", "listTopics", "Browse the assigned topics and counts.", "q page format"),
+        ("/related/{id}", "getRelatedRepositories", "Find up to ten other repositories by shared topic count.", "id"),
         (
             "/profile/{id}",
             "getPermanentProfile",
@@ -105,7 +109,7 @@ pub fn document() -> Value {
         ("/badge/{owner}/{name}", "getCard", "Render a README card.", "owner name style rank"),
         ("/go/{owner}/{name}", "openBoard", "Redirect to the best board day or the home page.", "owner name"),
     ] {
-        let rich = matches!(path, "/discover" | "/topics") || path.starts_with("/profile");
+        let rich = matches!(path, "/discover" | "/topics" | "/related/{id}") || path.starts_with("/profile");
         let params: Vec<_> = keys.split_whitespace().map(|key| parameter(key, rich)).collect();
         let mut schema = json!({"type":"object"});
         if matches!(path, "/discover" | "/topics") {
@@ -153,6 +157,21 @@ pub fn document() -> Value {
         let mut content = json!({"text/markdown":{"schema":{"type":"string"}},"application/json":{"schema":schema}});
         if rich {
             content["text/html"] = json!({"schema":{"type":"string"}});
+        }
+        if path == "/related/{id}" {
+            content = json!({"application/json":{"schema":{
+                "type":"object","required":["github_id","repository","topics","results","as_of"],
+                "properties":{
+                    "github_id":{"type":"integer","minimum":1},"repository":{"type":"string"},
+                    "as_of":{"type":["string","null"]},"topics":{"type":"array","items":{"type":"string"}},
+                    "results":{"type":"array","maxItems":crate::discovery::RELATED_LIMIT,"items":{
+                        "type":"object","required":["profile","shared_topics"],"properties":{
+                            "profile":{"type":"object","description":"A discovery result without the full board history."},
+                            "shared_topics":{"type":"array","minItems":1,"items":{"type":"string"}}
+                        }
+                    }}
+                }
+            }}});
         }
         if path.starts_with("/badge") {
             content = json!({"image/svg+xml":{"schema":{"type":"string"}}});
