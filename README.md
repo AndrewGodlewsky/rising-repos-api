@@ -61,14 +61,32 @@ The best day is the first day at that rank. The dated links point at the
 continuation page for ranks after 50, including in the history, so a reader
 without scripts can verify the row (rising-repos-site#518).
 
-Discovery matches up to eight significant words across these fields. A match
-in a name counts more than one in a headline, then a topic, owner description
-or generated summary. Direct matches and headlines covering the whole task get
-extra weight. Ties keep newest board day first, then the better rank. Each
-concept still needs evidence. The related terms in `src/discovery.rs` cover a
-small vocabulary, including optimisation, monitoring, photos and backups.
-They run locally. There is no external model call. Try `mode=literal` for all
-the original words or `order=newest` to ignore relevance.
+Discovery matches up to eight significant words across these fields (#24).
+Intent searches score them with BM25F: a match in a name counts most, then a
+topic, generated headline, generated summary and owner description, with
+repeated words saturating and long fields normalised by length. A word must
+start a word in the text, so `photo` finds `photos` but `pi` never matches
+inside `api`; words of three letters or fewer must match whole. A longer word
+may still sit inside a name, as `debloat` does in `Win11Debloat`. Ties keep
+newest board day first, then the better rank. Each concept still needs
+evidence. `src/retrieval.rs` holds a curated, two-way table of developer
+acronyms (`k8s` and `kubernetes`, `postgres` and `postgresql`, `tts` and
+`text-to-speech`, and so on) and the related terms for optimisation,
+monitoring, photos and backups. A word written without its hyphen, such as
+`selfhosted` or `ytdlp`, also matches the form the catalogue uses most. A word
+used by fewer than three repositories, of four or more letters, is also
+matched to the closest spellings used by at least five, within one edit for
+four to six letters and two for seven or more, counting a swap of neighbours
+as one edit. `matched` reports each correction. A normal word is never
+corrected. All of this runs locally with no external call. Try `mode=literal`
+for all the original words or `order=newest` to ignore relevance.
+
+When a relevance search has one to five full matches whose first topics fall
+in one or two topic paths, up to five other repositories from those paths
+follow them. Each such result starts its `matched` with `related via topic`
+and lists its missing words in `omitted`. They never appear with a `topic`
+filter, another order, facets, a literal search or partial matches, and a
+graph counts only the direct matches.
 
 Repeat `topic` on `/api/discover` to require every selection (#16). For example,
 `?topic=Document%20OCR%20%3E%20Table%20Extraction&topic=Document%20OCR%20%3E%20Layout%20Parsing`
@@ -88,14 +106,17 @@ Use `order=name` for matches with every search term in the name first,
 lowest rank number. The name order reports `name_matches` across all pages.
 Each result's `board_count` covers its full history, even in a recent window.
 
-When there is no full match for an intent search, the service keeps the
-suggestions missing the fewest terms, up to one in three distinct words
-(rising-repos-site#516). Common platforms and deployment terms such as
-Windows, Android, self-hosted and offline stay required. Language, topic
-and date filters still apply. For a hard language constraint use `lang`.
-Partial results favour evidence in topic labels. The response marks them
-with `relaxed: true` and each result names its `omitted` terms. A literal
-search never relaxes. Page two cannot trigger a different search.
+When there is no full match for an intent search of three or more distinct
+words, the service offers partial matches (rising-repos-site#516, #24). Each
+keeps at least two of the words and at least 30% of the query's inverse
+document frequency, so the rarer words carry it. Document frequency is counted
+over the whole catalogue, so filters never change which partial matches
+qualify. Common platforms and deployment terms such as Windows, Android,
+self-hosted and offline stay required, and so does the product named in
+`X alternative` or `alternative to X`. Language, topic and date filters still
+apply. For a hard language constraint use `lang`. The response marks partial
+matches with `relaxed: true` and each result names its `omitted` terms. A
+literal search never relaxes. Page two cannot trigger a different search.
 
 Set `RR_CATALOGUE` to a downloaded catalogue and run
 `cargo test --locked published_examples -- --ignored --nocapture` to repeat
@@ -105,6 +126,15 @@ projects in the first 14 of 210 candidates. Some candidates only clean disks
 or tune individual applications. This measures recall on one question, not
 precision. “Linux monitoring” returned 221, “offline photos” 164 and the
 invented control word none. Check claims on GitHub before recommending a tool.
+
+The same test times each search. On the 13,167-record catalogue of 21
+December 2026, compiled to WebAssembly and run under Node's WASI, the five
+searches of #24 took 3 to 7 ms each, against 13 to 37 ms before #24, and no
+other example took more than 17 ms. The first intent search after each
+catalogue load builds a 3.4 MB index of word starts in about 70 ms. The first
+search with a word the catalogue barely uses also builds the 110 KB spelling
+vocabulary in about 65 ms. The parse itself, and the original search, are
+unchanged.
 
 ### Exploring the matches
 

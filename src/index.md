@@ -19,9 +19,15 @@ Discovery searches names, descriptions, generated README summaries and topics.
 Use q for up to eight words in 100 characters, lang for one language, topic for
 a topic path or domain, since for the newest N board days with entries, and
 page for a page of 20. Use order=newest to sort by last appearance and rank,
-or mode=literal to require all the original terms. If no project matches every
-term in an intent search, partial matches can omit up to one word in three.
-Check relaxed and the omitted terms on each result before citing it.
+or mode=literal to require all the original terms. Intent search also reads
+common developer acronyms such as k8s, compounds written without a hyphen such
+as selfhosted, and a misspelt rare word; matched reports each correction. If
+no project matches every term of three or more, partial matches keep at least
+two words and most of the rarer ones, every platform word, and the product in
+"X alternative". Check relaxed and the omitted terms on each result before
+citing it. When only a few projects match, up to five others from the same
+topic follow them, marked "related via topic" in matched, with their omitted
+terms. A topic alone does not confirm a feature.
 Repeat topic to select up to six subjects or full topic paths. Every selection
 must match, even when the service offers partial matches for the words.
 For JSON discovery, graph=subjects or graph=topics returns counts across all

@@ -79,6 +79,9 @@ pub struct List {
     /// Every board day any repository was on, once, oldest first: the day as a number, and where its text is. A
     /// search's `since` reads it, rather than every history (the final review of rising-repos-api#1).
     days: Vec<(u32, Range<usize>)>,
+    /// The catalogue's vocabulary, built on the first intent search rather than in the parse, so that a parse and
+    /// the exact search pay nothing for it (#24).
+    index: std::cell::OnceCell<crate::retrieval::Index>,
 }
 
 /// Where a repository's fields are in the list's text, and its figures.
@@ -204,12 +207,20 @@ impl List {
             rows.push(parsed);
         }
         rows.sort_by(|a, b| b.day.cmp(&a.day).then(a.last_rank.cmp(&b.last_rank)));
-        Ok(List { dated, text, lower, rows, days })
+        Ok(List { dated, text, lower, rows, days, index: Default::default() })
     }
 
-    #[cfg(test)]
+    pub fn index(&self) -> &crate::retrieval::Index {
+        self.index.get_or_init(|| crate::retrieval::Index::build(self))
+    }
+
     pub fn len(&self) -> usize {
         self.rows.len()
+    }
+
+    /// The repository at `at` in the order of `repos`, so that a search can skip a row without reading it.
+    pub fn repo_at(&self, at: usize) -> Repo<'_> {
+        self.repo(&self.rows[at])
     }
 
     /// The oldest of the newest `count` board days that any repository was on, or nothing when the list holds fewer.
