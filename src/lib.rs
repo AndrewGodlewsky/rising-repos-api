@@ -11,6 +11,7 @@ mod filters;
 mod list;
 mod mcp;
 mod render;
+mod retrieval;
 mod route;
 mod search;
 mod views;

@@ -344,7 +344,7 @@ fn meaning_keeps_platforms_and_has_a_literal_option() {
     let mut query = q("improving Windows performance");
     let result = discover(&list, &query);
     assert_eq!(result["total"], 2);
-    assert_eq!(result["results"][0]["matched"][1], "performance via debloat in generated headline");
+    assert_eq!(result["results"][0]["matched"][1], "performance via cleanup in topic");
     query.push(("mode".into(), "literal".into()));
     assert_eq!(discover(&list, &query)["total"], 0);
     assert_eq!(discover(&list, &q("Linux monitoring"))["total"], 0);
@@ -584,24 +584,179 @@ fn tool_calls_use_the_same_data_and_reject_unbounded_or_unsupported_arguments() 
     assert_eq!(call("get_repository", json!({"repository":"14","write":true}))["error"]["code"], -32602);
 }
 
+/// A small catalogue reproducing the five failures measured on the live service in #24: a typo with no match, an
+/// acronym the catalogue rarely writes, a competitor that never names the product it replaces, a long query with no
+/// full match, and a compound written without its hyphen.
+fn benchmark() -> List {
+    let rows = [
+        ("pg/postgrest", "REST API for any Postgres database", "Serve a REST API from Postgres", "Databases > Postgres Tools", "PostgREST turns a PostgreSQL database into an API."),
+        ("pg/pgcli", "Postgres CLI with autocompletion", "Interactive Postgres client", "Databases > Postgres Tools", "A terminal client for PostgreSQL."),
+        ("pg/pgweb", "Web-based database browser for Postgres", "Browse Postgres in a browser", "Databases > Postgres Tools", "Explore a PostgreSQL database."),
+        ("pg/pgbackrest", "Reliable Postgres backup and restore", "Backups for Postgres", "Databases > Backups", "Back up PostgreSQL clusters."),
+        ("pg/pgvector", "Open-source vector similarity search for Postgres", "Vector search in Postgres", "Databases > Vector Search", "Store embeddings in PostgreSQL."),
+        ("pg/neon", "Serverless Postgres", "Serverless Postgres with branching", "Databases > Hosted Databases", "Neon separates storage and compute."),
+        ("k8/kube-prometheus", "Cluster monitoring for Kubernetes", "Kubernetes monitoring with Prometheus", "Observability > Kubernetes Monitoring", "Collects Kubernetes metrics."),
+        ("k8/kubetail", "Real-time logging dashboard for Kubernetes", "Kubernetes log viewer", "Observability > Logs", "Tail logs and monitor Kubernetes workloads."),
+        ("k8/kueue", "Kubernetes-native job queueing", "Job queues for Kubernetes", "Kubernetes > Scheduling", "Queues batch jobs on Kubernetes."),
+        ("k8/kind", "Kubernetes in Docker", "Local Kubernetes clusters in Docker", "Kubernetes > Local Clusters", "Runs Kubernetes nodes as containers."),
+        ("k8/lens", "The K8s IDE", "Desktop IDE for K8s clusters", "Kubernetes > Dashboards", "Manage Kubernetes clusters from a desktop app."),
+        ("api/bruno", "Opensource IDE For Exploring and Testing API's (lightweight alternative to Postman/Insomnia)", "Open-source IDE for exploring and testing APIs offline", "API Tools > API Clients", "Bruno is an open-source API client. It is an alternative to Postman."),
+        ("api/yaak", "The most intuitive desktop API client", "Desktop API client for REST, GraphQL and gRPC", "API Tools > API Clients", "Yaak is a desktop API client for testing APIs."),
+        ("api/httpie", "Command-line HTTP client", "Human-friendly HTTP client for the terminal", "CLI Tools > HTTP Clients", "Make HTTP requests from a shell."),
+        ("notes/affine", "There can be more than Notion and Miro.", "Open-source local-first workspace merging docs, whiteboard and databases", "Notes & PKM > Note Taking Apps", "AFFiNE is a privacy-focused, local-first workspace and alternative to Notion and Miro."),
+        ("notes/joplin", "Note taking and to-do application", "Open-source notes with sync", "Notes & PKM > Note Taking Apps", "Keeps notes in Markdown."),
+        ("pi/pihole", "Network-wide ad blocking", "DNS sinkhole that runs on a Raspberry Pi", "Networking > DNS", "A lightweight ad blocker for a Raspberry Pi."),
+        ("pi/dashboard", "Lightweight dashboard for Raspberry Pi", "Lightweight Raspberry Pi status page", "Home Lab > Dashboards", "Shows the temperature of a Raspberry Pi."),
+        ("media/immich", "High performance self-hosted photo and video management solution.", "Self-hosted photo and video management for mobile and web", "Media Servers > Photo Libraries", "Immich is a self-hosted photo and video management solution."),
+        ("food/norish", "Norish - A realtime, self-hosted recipe app for families & friends", "Self-hosted recipe manager importing from sites, video and photos", "Home & Lifestyle > Recipes & Pantry", "Norish is a self-hosted recipe manager. It imports recipes from photos and pasted text."),
+        ("media/photoprism", "AI-Powered Photos App for the Decentralized Web", "Self-hosted AI photo library", "Media Servers > Photo Libraries", "PhotoPrism is a self-hosted photo library."),
+        ("x/selfhosted-list", "A list of selfhosted software", "Directory of selfhosted services", "Self-Hosting > Directories", "Lists self-hosted applications."),
+        ("yt-dlp/yt-dlp", "A feature-rich command-line audio/video downloader", "Download video from many sites", "Media > Downloaders", "yt-dlp downloads video and audio."),
+        ("x/ytdlp-gui", "Desktop app for downloading video", "GUI for yt-dlp", "Media > Downloaders", "A window around yt-dlp."),
+    ];
+    let mut text = String::from(HEADER);
+    for (n, (name, description, headline, topic, summary)) in rows.iter().enumerate() {
+        let n = n + 1;
+        text.push_str(&format!(
+            "{name}\tRust\t{}\t2026-05-01\t{n}\t2026-05-01:{n}\t{description}\t{n}\t{headline}\t[\"{topic}\"]\tMIT\t\t\t\t{summary}\n",
+            1000 - n
+        ));
+    }
+    List::parse(text).unwrap()
+}
+
+fn names(answer: &serde_json::Value) -> Vec<&str> {
+    answer["results"].as_array().unwrap().iter().map(|r| r["repository"].as_str().unwrap()).collect()
+}
+
+fn matched(answer: &serde_json::Value, repository: &str) -> Vec<String> {
+    let row = answer["results"].as_array().unwrap().iter().find(|r| r["repository"] == repository).unwrap();
+    row["matched"].as_array().unwrap().iter().map(|m| m.as_str().unwrap().to_string()).collect()
+}
+
+#[test]
+fn a_one_letter_typo_recovers_the_word_it_meant() {
+    let list = benchmark();
+    let answer = discover(&list, &q("postgress"));
+    assert_eq!(answer["total"], 6, "{answer}");
+    assert_eq!(answer["relaxed"], false);
+    assert!(matched(&answer, "pg/pgcli")[0].starts_with("postgress corrected to postgres in "), "{answer}");
+    for (typo, meant) in [("kubernets", "k8/kind"), ("kubernets", "k8/kueue")] {
+        assert!(names(&discover(&list, &q(typo))).contains(&meant), "{typo}");
+    }
+    // A known word is never corrected, and literal searches stay literal.
+    let known = discover(&list, &q("postgres"));
+    assert!(names(&known).iter().all(|r| !matched(&known, r).iter().any(|m| m.contains("corrected"))));
+    let mut literal = q("postgress");
+    literal.push(("mode".into(), "literal".into()));
+    assert_eq!(discover(&list, &literal)["total"], 0);
+}
+
+#[test]
+fn a_developer_acronym_finds_the_spelled_out_name() {
+    let list = benchmark();
+    let answer = discover(&list, &q("k8s monitoring"));
+    let found = names(&answer);
+    assert!(found.contains(&"k8/kube-prometheus") && found.contains(&"k8/kubetail"), "{answer}");
+    assert!(matched(&answer, "k8/kube-prometheus").contains(&"k8s via kubernetes in topic".to_string()), "{answer}");
+    assert!(!found.contains(&"k8/kind"), "a match still needs evidence of monitoring");
+    let mut literal = q("k8s monitoring");
+    literal.push(("mode".into(), "literal".into()));
+    assert_eq!(discover(&list, &literal)["total"], 0);
+}
+
+#[test]
+fn a_sparse_match_brings_its_topic_neighbours_below_it() {
+    let list = benchmark();
+    let answer = discover(&list, &q("postman alternative"));
+    assert_eq!(names(&answer), ["api/bruno", "api/yaak"], "{answer}");
+    assert_eq!(answer["relaxed"], false);
+    assert_eq!(matched(&answer, "api/yaak")[0], "related via topic API Tools > API Clients");
+    assert_eq!(answer["results"][1]["omitted"], json!(["postman", "alternative"]));
+    assert!(answer["results"][0].get("omitted").is_none());
+    // Neighbours only join a relevance order with no topic chosen, and never change the counts of a facet.
+    for (key, value) in [("topic", "API Tools"), ("order", "stars"), ("mode", "literal")] {
+        let mut query = q("postman alternative");
+        query.push((key.into(), value.into()));
+        assert!(!names(&discover(&list, &query)).contains(&"api/yaak"), "{key}={value}");
+    }
+    let mut counted = q("postman alternative");
+    counted.extend([("format".into(), "json".into()), ("facets".into(), "1".into())]);
+    assert_eq!(discover(&list, &counted)["total"], 1);
+    // The graph counts direct matches only, so following its topic keeps exactly its count.
+    let mut graphed = q("postman alternative");
+    graphed.extend([("format".into(), "json".into()), ("graph".into(), "topics".into())]);
+    let graph = discover(&list, &graphed);
+    assert_eq!(graph["total"], 2);
+    assert_eq!(graph["graph"]["nodes"], json!([{"topic":"API Tools > API Clients","count":1}]));
+    graphed.push(("topic".into(), "API Tools > API Clients".into()));
+    assert_eq!(discover(&list, &graphed)["total"], 1);
+}
+
+#[test]
+fn a_long_query_relaxes_to_its_rarer_words_instead_of_returning_nothing() {
+    let list = benchmark();
+    let answer = discover(&list, &q("lightweight notion alternative raspberry pi"));
+    assert_eq!(answer["relaxed"], true, "{answer}");
+    assert_eq!(names(&answer), ["notes/affine"], "the product an alternative replaces is never dropped");
+    assert_eq!(answer["results"][0]["omitted"], json!(["lightweight", "raspberry", "pi"]));
+    assert_eq!(matched(&answer, "notes/affine"), ["notion in generated summary", "alternative in generated summary"]);
+    // `pi` is a word, not the end of `api`.
+    assert_eq!(names(&discover(&list, &q("pi"))), ["pi/dashboard", "pi/pihole"]);
+}
+
+#[test]
+fn a_compound_without_its_hyphen_ranks_the_photo_libraries_first() {
+    let list = benchmark();
+    let answer = discover(&list, &q("selfhosted photo"));
+    let found = names(&answer);
+    let at = |name: &str| found.iter().position(|r| *r == name).unwrap_or_else(|| panic!("{name} in {answer}"));
+    assert!(at("media/immich") < at("food/norish") && at("media/photoprism") < at("food/norish"), "{answer}");
+    assert!(matched(&answer, "media/immich")[0].starts_with("selfhosted via self-host"), "{answer}");
+    for query in ["ytdlp", "yt-dlp"] {
+        let found = discover(&list, &q(query));
+        assert_eq!(names(&found)[..2], ["yt-dlp/yt-dlp", "x/ytdlp-gui"], "{query}: {found}");
+    }
+}
+
 #[test]
 #[ignore = "supply a published catalogue to measure searches"]
 fn published_examples() {
     let data = std::fs::read_to_string(std::env::var("RR_CATALOGUE").unwrap()).unwrap();
+    let began = std::time::Instant::now();
     let list = List::parse(data).unwrap();
+    println!("parse: {:?}", began.elapsed());
+    let began = std::time::Instant::now();
+    list.index();
+    println!("index: {:?}, {} KB", began.elapsed(), list.index().bytes() / 1024);
     for s in [
         "improving Windows performance",
         "Windows performance debloat background activity settings",
         "self-hosted family photo library",
         "self-hosted photo library",
         "zzzznonexistentxyz",
+        "postgress",
+        "k8s monitoring",
+        "postman alternative",
+        "lightweight notion alternative raspberry pi",
+        "selfhosted photo",
+        "kubernets",
+        "promethus",
+        "webrct",
+        "ytdlp",
+        "deblote",
+        "one two three four five six seven eight",
     ] {
+        let began = std::time::Instant::now();
         let answer = discover(&list, &q(s));
+        let spent = began.elapsed();
         let results = answer["results"].as_array().unwrap();
         println!(
-            "{s}: {} {}",
+            "{s} [{spent:?}] total={} relaxed={}: {}",
             answer["total"],
-            results.iter().map(|r| r["repository"].as_str().unwrap()).collect::<Vec<_>>().join(" ")
+            answer["relaxed"],
+            results.iter().take(8).map(|r| r["repository"].as_str().unwrap()).collect::<Vec<_>>().join(" ")
         );
     }
+    println!("index with the spelling vocabulary: {} KB", list.index().bytes() / 1024);
 }

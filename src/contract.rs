@@ -93,7 +93,7 @@ fn parameter(name: &str, rich: bool) -> Value {
         "license" => "Licence on the last appearance, NOASSERTION for unidentified or unknown for absent.",
         "best" => "Best rank at or above this position over all board days.",
         "appearances" => "Minimum number of appearances over all board days.",
-        "mode" => "Intent includes related terms. If no match covers all terms, relaxed is true for partial results and omitted lists each result's missing terms. Literal requires all original words.",
+        "mode" => "Intent includes related terms, developer acronyms, hyphenless compounds and corrections of misspelt rare words, reported in matched. If no match covers all terms, relaxed is true for partial results and omitted lists each result's missing terms. A few matches may be followed by others from their topic, marked related via topic in matched. Literal requires all original words.",
         "order" => "Sort all matches by relevance, latest appearance, name matches first, most stars, most board days or best rank. Ties keep the newest board day and then rank.",
         "id" => "Permanent numeric GitHub repository ID.",
         _ => name,
