@@ -17,7 +17,28 @@ pub const FIELDS: [&str; 7] = ["full_name", "language", "stars", "last_board_day
 
 const CATALOGUE: &str = "# rising-repos catalogue, format 1";
 const CATALOGUE_V2: &str = "# rising-repos catalogue, format 2";
+/// Format 3 adds established repositories that were never on a board, and fields describing what each one is (#25).
+const CATALOGUE_V3: &str = "# rising-repos catalogue, format 3";
 const EXTRA: &str = "github_id\theadline\ttopics\tlicense\tpushed_at\tgained_1_day\trecent_forks\twhat_it_is";
+const DATED: &str = "created_at\tstar_band";
+/// The columns format 3 appends after format 2's, in order.
+pub const ENRICHED: [&str; 8] =
+    ["source", "archived", "readme_language", "kind", "platforms", "alternatives_to", "search_phrases", "how"];
+/// Every value a format 3 `kind` may take, besides empty.
+pub const KINDS: [&str; 12] = [
+    "library",
+    "cli",
+    "self-hosted-app",
+    "desktop-app",
+    "mobile-app",
+    "framework",
+    "plugin-or-extension",
+    "model-or-weights",
+    "curated-list",
+    "tutorial-or-book",
+    "template",
+    "other",
+];
 
 /// The catalogue adds these to a board record. The original list stays small for cards and exact searches (#505).
 #[derive(Debug, PartialEq)]
@@ -32,14 +53,43 @@ pub struct Detail {
     pub gained: Option<i64>,
     pub forks: Option<u64>,
     summary: Range<usize>,
+    /// Where `created_at` is, so that an established repository's age can be counted once the newest board day is known.
+    created: Range<usize>,
+    /// Format 3 only (#25): never on a board, and in the catalogue for its stars.
+    pub established: bool,
+    pub archived: Option<bool>,
+    pub readme_language: String,
+    pub kind: Option<&'static str>,
+    /// Lowercased.
+    pub platforms: Vec<String>,
+    pub alternatives: Vec<String>,
+    pub phrases: Vec<String>,
+    how: Range<usize>,
+    /// The generated and listed text a search reads, lowercased, in the order `retrieval::fields` splits: headline,
+    /// topics, summary, alternatives, search phrases and how, separated by tabs.
     pub keywords: String,
 }
 
+/// A JSON array of strings, which may also be written as nothing.
+fn strings(field: &str, name: &str) -> Result<Vec<String>, String> {
+    if field.is_empty() {
+        return Ok(Vec::new());
+    }
+    serde_json::from_str(field).map_err(|_| format!("{name} is not a JSON array of strings"))
+}
+
 impl Detail {
-    fn parse(rest: &str, start: usize, dated: bool, day: &str) -> Result<Self, String> {
-        // The older catalogue may still be cached when Search adds the two new menus (#22).
-        let (details, created, band) = if dated {
-            let mut pieces = rest.rsplitn(3, '\t');
+    fn parse(rest: &str, start: usize, format: u8) -> Result<Self, String> {
+        // The older catalogue may still be cached when Search adds the two new menus (#22), and format 3 may be
+        // published before or after this service reads it (#25).
+        let mut enriched = [""; ENRICHED.len()];
+        let (details, created, band) = if format >= 2 {
+            let mut pieces = rest.rsplitn(if format == 3 { 3 + ENRICHED.len() } else { 3 }, '\t');
+            if format == 3 {
+                for slot in enriched.iter_mut().rev() {
+                    *slot = pieces.next().ok_or("missing format 3 fields")?;
+                }
+            }
             let band = pieces.next().unwrap_or_default();
             let created = pieces.next().ok_or("missing creation time")?;
             (pieces.next().ok_or("missing catalogue details")?, created, band)
@@ -50,28 +100,65 @@ impl Detail {
         let [id, headline, groups, license, pushed, gained, forks, summary] = fields.as_slice() else {
             return Err("incomplete catalogue row".into());
         };
+        let [source, archived, readme_language, kind, platforms, alternatives, phrases, how] = enriched;
+        let established = match source {
+            "established" => true,
+            "board" => false,
+            "" if format < 3 => false,
+            other => return Err(format!("source is {other:?}, not board or established")),
+        };
         let topics: Vec<String> = serde_json::from_str(groups).map_err(|_| "invalid topic names")?;
+        // Lowercased, so that a facet counts `Linux` and `linux` as one platform.
+        let platforms = strings(platforms, "platforms")?.iter().map(|p| lowercase(p)).collect();
+        let alternatives = strings(alternatives, "alternatives_to")?;
+        let phrases = strings(phrases, "search_phrases")?;
         let headline_at = start + id.len() + 1;
         let end = start + details.len();
+        let created_at = end + 1;
         Ok(Self {
             id: id.parse().map_err(|_| "invalid GitHub id")?,
             headline: headline_at..headline_at + headline.len(),
-            keywords: lowercase(&format!("{headline}\t{}\t{summary}", topics.join(" "))),
+            keywords: lowercase(&format!(
+                "{headline}\t{}\t{summary}\t{}\t{}\t{how}",
+                topics.join(" "),
+                alternatives.join(" "),
+                phrases.join(" ")
+            )),
             topics,
             license: license.to_string(),
             star_band: band.to_string(),
-            age_days: crate::filters::age_days(created, day),
+            age_days: None,
             pushed_at: pushed.to_string(),
             gained: (!gained.is_empty()).then(|| gained.parse()).transpose().map_err(|_| "invalid gain")?,
             forks: (!forks.is_empty()).then(|| forks.parse()).transpose().map_err(|_| "invalid forks")?,
             summary: end - summary.len()..end,
+            created: created_at..created_at + created.len(),
+            established,
+            archived: match archived {
+                "" => None,
+                "1" => Some(true),
+                "0" => Some(false),
+                other => return Err(format!("archived is {other:?}, not 1, 0 or empty")),
+            },
+            readme_language: readme_language.to_string(),
+            kind: match kind {
+                "" => None,
+                named => Some(*KINDS.iter().find(|k| **k == named).ok_or_else(|| format!("kind is {named:?}"))?),
+            },
+            platforms,
+            alternatives,
+            phrases,
+            how: start + rest.len() - how.len()..start + rest.len(),
         })
     }
 }
 
-/// The list, parsed: every repository in it, newest last board day first, then the better rank that day.
+/// The list, parsed: every repository in it, newest last board day first, then the better rank that day, and then
+/// established repositories, which were never on a board, most stars first.
 pub struct List {
     pub dated: bool,
+    /// Format 3: kinds, platforms, alternatives and established repositories may be present (#25).
+    pub enriched: bool,
     text: String,
     /// Each repository's name and description, lowercased, one after another.
     lower: String,
@@ -87,11 +174,12 @@ pub struct List {
 /// Where a repository's fields are in the list's text, and its figures.
 struct Row {
     detail: Option<Box<Detail>>,
+    on_board: bool,
     full_name: Range<usize>,
     language: Range<usize>,
     stars: u64,
     last_board_day: Range<usize>,
-    /// The day as a number, 20261126, so that the order compares numbers.
+    /// The day as a number, 20261126, so that the order compares numbers. 0 for an established repository.
     day: u32,
     last_rank: u32,
     best_rank: u32,
@@ -107,6 +195,10 @@ pub struct Repo<'a> {
     pub detail: Option<&'a Detail>,
     pub headline: &'a str,
     pub summary: &'a str,
+    /// How the project works, generated, as format 3 publishes it, or empty.
+    pub how: &'a str,
+    /// False for an established repository: its board day, ranks and history are empty, and never stand for one (#25).
+    pub on_board: bool,
     pub full_name: &'a str,
     /// Empty when GitHub names no language.
     pub language: &'a str,
@@ -170,10 +262,11 @@ impl List {
             offset += line.len() + 1;
         }
         let refuse = |line: usize, what: String| ListError { line, what };
-        let (catalogue, dated) = match lines.first().map(|range| &text[range.clone()]) {
-            Some(FORMAT_LINE) => (false, false),
-            Some(CATALOGUE) => (true, false),
-            Some(CATALOGUE_V2) => (true, true),
+        let (catalogue, format) = match lines.first().map(|range| &text[range.clone()]) {
+            Some(FORMAT_LINE) => (false, 0),
+            Some(CATALOGUE) => (true, 1),
+            Some(CATALOGUE_V2) => (true, 2),
+            Some(CATALOGUE_V3) => (true, 3),
             Some("") | None => return Err(refuse(1, "the list is empty".into())),
             Some(other) => return Err(refuse(1, format!("the list says {other:?}, and this service reads {FORMAT_LINE:?}"))),
         };
@@ -181,8 +274,13 @@ impl List {
         if catalogue {
             header.push('\t');
             header.push_str(EXTRA);
-            if dated {
-                header.push_str("\tcreated_at\tstar_band");
+            if format >= 2 {
+                header.push('\t');
+                header.push_str(DATED);
+            }
+            if format == 3 {
+                header.push('\t');
+                header.push_str(&ENRICHED.join("\t"));
             }
         }
         if lines.get(1).map(|range| &text[range.clone()]) != Some(&header) {
@@ -198,16 +296,44 @@ impl List {
                 base.end = base.start + at;
             }
             let start = base.end + 1;
-            let mut parsed = row(&text, base, &mut lower, &mut days).map_err(|what| refuse(index + 1, what))?;
-            if catalogue {
+            let detail = if catalogue {
+                Some(Detail::parse(&text[start..line.end], start, format).map_err(|what| refuse(index + 1, what))?)
+            } else {
+                None
+            };
+            let established = detail.as_ref().is_some_and(|d| d.established);
+            let mut parsed =
+                row(&text, base, established, &mut lower, &mut days).map_err(|what| refuse(index + 1, what))?;
+            if let Some(mut detail) = detail {
+                // An established repository has no board day, so its age is counted on the newest one, below.
                 let day = &text[parsed.last_board_day.clone()];
-                let detail = Detail::parse(&text[start..line.end], start, dated, day).map_err(|what| refuse(index + 1, what))?;
+                detail.age_days = crate::filters::age_days(&text[detail.created.clone()], day);
                 parsed.detail = Some(Box::new(detail));
             }
             rows.push(parsed);
         }
-        rows.sort_by(|a, b| b.day.cmp(&a.day).then(a.last_rank.cmp(&b.last_rank)));
-        Ok(List { dated, text, lower, rows, days, index: Default::default() })
+        if let Some((_, newest)) = days.last() {
+            for row in rows.iter_mut().filter(|row| !row.on_board) {
+                if let Some(detail) = row.detail.as_mut() {
+                    detail.age_days = crate::filters::age_days(&text[detail.created.clone()], &text[newest.clone()]);
+                }
+            }
+        }
+        rows.sort_by(|a, b| {
+            let stars = || if a.on_board { std::cmp::Ordering::Equal } else { b.stars.cmp(&a.stars) };
+            b.day.cmp(&a.day).then(a.last_rank.cmp(&b.last_rank)).then_with(stars)
+        });
+        Ok(List { dated: format >= 2, enriched: format == 3, text, lower, rows, days, index: Default::default() })
+    }
+
+    #[cfg(test)]
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The text the list was read from, giving up what was read from it.
+    pub fn into_text(self) -> String {
+        self.text
     }
 
     pub fn index(&self) -> &crate::retrieval::Index {
@@ -240,6 +366,8 @@ impl List {
             detail: row.detail.as_deref(),
             headline: row.detail.as_ref().map_or("", |d| text(&d.headline)),
             summary: row.detail.as_ref().map_or("", |d| text(&d.summary)),
+            how: row.detail.as_ref().map_or("", |d| text(&d.how)),
+            on_board: row.on_board,
             full_name: text(&row.full_name),
             language: text(&row.language),
             stars: row.stars,
@@ -255,8 +383,14 @@ impl List {
 }
 
 /// The row of the line at `line` in `text`, with its haystack written onto the end of `lower`, and each board day of
-/// its history not yet in `days` put there in its place.
-fn row(text: &str, line: Range<usize>, lower: &mut String, days: &mut Vec<(u32, Range<usize>)>) -> Result<Row, String> {
+/// its history not yet in `days` put there in its place. An `established` row must leave its board fields empty.
+fn row(
+    text: &str,
+    line: Range<usize>,
+    established: bool,
+    lower: &mut String,
+    days: &mut Vec<(u32, Range<usize>)>,
+) -> Result<Row, String> {
     let mut fields: [Range<usize>; 7] = Default::default();
     let mut count = 0;
     let mut start = line.start;
@@ -276,6 +410,32 @@ fn row(text: &str, line: Range<usize>, lower: &mut String, days: &mut Vec<(u32, 
         field(range).parse::<u64>().map_err(|_| format!("{name} is {:?}, not a number", field(range)))
     };
     let stars = number("stars", &stars)?;
+    let haystack_start = lower.len();
+    lowercase_onto(lower, field(&full_name));
+    lower.push(' ');
+    lowercase_onto(lower, field(&description));
+    let haystack = haystack_start..lower.len();
+    if established {
+        // Never on a board: nothing a board filter, order or link could mistake for a board day or rank (#25).
+        if [&last_board_day, &last_rank, &history].iter().any(|range| !range.is_empty()) {
+            return Err("an established repository has a board day, rank or history".into());
+        }
+        return Ok(Row {
+            detail: None,
+            on_board: false,
+            full_name,
+            language,
+            stars,
+            last_board_day,
+            day: 0,
+            last_rank: 0,
+            best_rank: u32::MAX,
+            appearances: 0,
+            history,
+            description,
+            haystack,
+        });
+    }
     let rank = number("last_rank", &last_rank)?;
     let day = day_number(field(&last_board_day)).ok_or_else(|| format!("last_board_day is {:?}", field(&last_board_day)))?;
     let seen = field(&history);
@@ -294,12 +454,9 @@ fn row(text: &str, line: Range<usize>, lower: &mut String, days: &mut Vec<(u32, 
         }
         at += one.len() + 1;
     }
-    let haystack_start = lower.len();
-    lowercase_onto(lower, field(&full_name));
-    lower.push(' ');
-    lowercase_onto(lower, field(&description));
     Ok(Row {
         detail: None,
+        on_board: true,
         full_name,
         language,
         stars,
@@ -310,7 +467,7 @@ fn row(text: &str, line: Range<usize>, lower: &mut String, days: &mut Vec<(u32, 
         appearances,
         history,
         description,
-        haystack: haystack_start..lower.len(),
+        haystack,
     })
 }
 
@@ -454,6 +611,75 @@ mod tests {
     fn a_tie_keeps_the_first_day() {
         let text = format!("{FIXTURE}someone/tied\tRust\t5\t2026-11-26\t4\t2026-11-19:4,2026-11-20:9,2026-11-26:4\tTied.\n");
         assert_eq!(named(&parse(&text).unwrap(), "someone/tied").history.best(), Some(("2026-11-19", 4)));
+    }
+
+    const V3: &str = "# rising-repos catalogue, format 3\nfull_name\tlanguage\tstars\tlast_board_day\tlast_rank\thistory\tdescription\tgithub_id\theadline\ttopics\tlicense\tpushed_at\tgained_1_day\trecent_forks\twhat_it_is\tcreated_at\tstar_band\tsource\tarchived\treadme_language\tkind\tplatforms\talternatives_to\tsearch_phrases\thow\n";
+    const BOARD: &str = "a/board\tRust\t900\t2026-11-26\t2\t2026-11-20:5,2026-11-26:2\tA board tool.\t1\tFast build runner\t[\"Dev > Build\"]\tMIT\t2026-11-25T10:00:00Z\t12\t3\tRuns builds.\t2024-01-01T00:00:00Z\t100–1k\tboard\t0\tEnglish\tcli\t[\"Linux\",\"macOS\"]\t[\"Make\"]\t[\"task runner\"]\tReads a YAML file.\n";
+    const STAPLE: &str = "e/staple\tGo\t45000\t\t\t\tA staple.\t2\tBuild staple\t[\"Dev > Build\"]\tApache-2.0\t2026-11-01T00:00:00Z\t\t\tBuilds things.\t2025-11-26T00:00:00Z\t10k+\testablished\t1\t\tlibrary\t[]\t\t[]\t\n";
+    const SMALLER: &str = "e/smaller\tC\t12000\t\t\t\tSmaller.\t3\t\t[]\t\t\t\t\t\t\t\testablished\t\t\t\t\t\t\t\n";
+
+    #[test]
+    fn parses_format_3_and_its_established_rows_without_board_figures() {
+        let list = parse(&format!("{V3}{SMALLER}{STAPLE}{BOARD}")).unwrap();
+        assert!(list.dated && list.enriched);
+        let order: Vec<&str> = list.repos().map(|repo| repo.full_name).collect();
+        assert_eq!(order, ["a/board", "e/staple", "e/smaller"], "board rows first, then established ones by stars");
+        let board = named(&list, "a/board");
+        let detail = board.detail.unwrap();
+        assert!(board.on_board && !detail.established);
+        assert_eq!(
+            (detail.kind, detail.archived, detail.readme_language.as_str()),
+            (Some("cli"), Some(false), "English")
+        );
+        assert_eq!(detail.platforms, ["linux", "macos"]);
+        assert_eq!(
+            (detail.alternatives.as_slice(), detail.phrases.as_slice()),
+            (&["Make".to_string()][..], &["task runner".to_string()][..])
+        );
+        assert_eq!(board.how, "Reads a YAML file.");
+        assert_eq!(board.summary, "Runs builds.");
+        assert_eq!(
+            detail.keywords,
+            "fast build runner\tdev > build\truns builds.\tmake\ttask runner\treads a yaml file."
+        );
+        let staple = named(&list, "e/staple");
+        let detail = staple.detail.unwrap();
+        assert!(!staple.on_board && detail.established);
+        assert_eq!((staple.last_board_day, staple.appearances, staple.best_rank), ("", 0, u32::MAX));
+        assert_eq!((staple.history.days().count(), staple.history.best()), (0, None));
+        assert_eq!(
+            (detail.gained, detail.forks, detail.archived, detail.kind),
+            (None, None, Some(true), Some("library"))
+        );
+        // Counted on the newest board day, as no board day of its own exists.
+        assert_eq!(detail.age_days, Some(365));
+        assert_eq!(named(&list, "e/smaller").detail.unwrap().kind, None);
+        assert_eq!(list.oldest_of_newest_days(2), Some("2026-11-20"), "established rows add no board day");
+    }
+
+    #[test]
+    fn format_3_refuses_a_value_outside_its_contract() {
+        let bad = |from: &str, to: &str| BOARD.replacen(from, to, 1);
+        for (row, why) in [
+            (bad("\tboard\t", "\trising\t"), "unknown source"),
+            (bad("\tcli\t", "\tapp\t"), "unknown kind"),
+            (bad("\tboard\t0\t", "\tboard\tyes\t"), "archived"),
+            (bad("[\"Linux\",\"macOS\"]", "Linux"), "platforms not JSON"),
+            (bad("[\"Make\"]", "[1]"), "alternatives not strings"),
+            (bad("\tboard\t", "\testablished\t"), "established with a board day"),
+            (STAPLE.replacen("45000\t\t", "45000\t2026-11-26\t", 1), "established with a board day"),
+            (STAPLE.replacen("\testablished\t", "\tboard\t", 1), "board row without a board day"),
+            (STAPLE.replacen("\t\n", "\n", 1), "a column short"),
+        ] {
+            assert_eq!(line_of(parse(&format!("{V3}{BOARD}{row}"))), 4, "{why}");
+        }
+        let reordered = V3.replace("\tkind\tplatforms", "\tplatforms\tkind");
+        assert_eq!(line_of(parse(&format!("{reordered}{BOARD}"))), 2);
+        let without = V3
+            .replace("\tsource\tarchived\treadme_language\tkind\tplatforms\talternatives_to\tsearch_phrases\thow", "");
+        assert_eq!(line_of(parse(&without)), 2, "format 3 needs its eight columns");
+        // The board list never holds an established row: its board fields must be read.
+        assert_eq!(line_of(parse(&format!("{FIXTURE}e/staple\tGo\t45000\t\t\t\tA staple.\n"))), 8);
     }
 
     #[test]

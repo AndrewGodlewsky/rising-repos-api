@@ -334,9 +334,9 @@ fn rank_evidence_leads_to_the_page_containing_the_row() {
     let list = catalogue();
     let mut repo = lookup(&list, "14").unwrap();
     repo.last_rank = 51;
-    assert_eq!(record(repo, false)["board_url"], "https://risingrepos.com/days/2026-04-01/more/");
+    assert_eq!(record(repo, Level::Compact, None)["board_url"], "https://risingrepos.com/days/2026-04-01/more/");
     repo.last_rank = 50;
-    assert_eq!(record(repo, false)["board_url"], "https://risingrepos.com/days/2026-04-01/");
+    assert_eq!(record(repo, Level::Compact, None)["board_url"], "https://risingrepos.com/days/2026-04-01/");
 }
 #[test]
 fn meaning_keeps_platforms_and_has_a_literal_option() {
@@ -719,6 +719,609 @@ fn a_compound_without_its_hyphen_ranks_the_photo_libraries_first() {
     }
 }
 
+/// Format 3's header (#25): format 2's columns, then the eight it adds, in order.
+const HEADER_3: &str = "# rising-repos catalogue, format 3\nfull_name\tlanguage\tstars\tlast_board_day\tlast_rank\thistory\tdescription\tgithub_id\theadline\ttopics\tlicense\tpushed_at\tgained_1_day\trecent_forks\twhat_it_is\tcreated_at\tstar_band\tsource\tarchived\treadme_language\tkind\tplatforms\talternatives_to\tsearch_phrases\thow\n";
+
+/// One format 3 row. With no board day, the row is an established repository.
+#[derive(Default)]
+struct Row3 {
+    name: &'static str,
+    lang: &'static str,
+    stars: u64,
+    board: Option<(&'static str, u32, &'static str)>,
+    description: &'static str,
+    id: u64,
+    headline: &'static str,
+    topics: &'static str,
+    license: &'static str,
+    pushed: &'static str,
+    summary: &'static str,
+    archived: &'static str,
+    readme: &'static str,
+    kind: &'static str,
+    platforms: &'static str,
+    alternatives: &'static str,
+    phrases: &'static str,
+    how: &'static str,
+}
+
+impl Row3 {
+    fn line(&self) -> String {
+        let (day, rank, history, source) = match self.board {
+            Some((day, rank, history)) => (day, rank.to_string(), history, "board"),
+            None => ("", String::new(), "", "established"),
+        };
+        let topics = if self.topics.is_empty() { "[]" } else { self.topics };
+        format!(
+            "{}\t{}\t{}\t{day}\t{rank}\t{history}\t{}\t{}\t{}\t{topics}\t{}\t{}\t\t\t{}\t2020-01-01T00:00:00Z\t10k+\t{source}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+            self.name, self.lang, self.stars, self.description, self.id, self.headline, self.license, self.pushed,
+            self.summary, self.archived, self.readme, self.kind, self.platforms, self.alternatives, self.phrases, self.how
+        )
+    }
+}
+
+/// Three board repositories and three established ones, newest board day 2026-11-26.
+fn enriched() -> List {
+    let rows = [
+        Row3 {
+            name: "b/cli-board",
+            lang: "Rust",
+            stars: 900,
+            board: Some(("2026-11-26", 2, "2026-11-20:5,2026-11-26:2")),
+            description: "Fast build runner",
+            id: 101,
+            headline: "Fast build runner",
+            topics: r#"["Dev Tools > Build Systems"]"#,
+            license: "MIT",
+            pushed: "2026-11-25T10:00:00Z",
+            summary: "Runs builds.",
+            archived: "0",
+            readme: "English",
+            kind: "cli",
+            platforms: r#"["Linux","macOS"]"#,
+            alternatives: r#"["Make"]"#,
+            phrases: r#"["task runner"]"#,
+            how: "Reads a YAML file and runs each step in parallel.",
+        },
+        Row3 {
+            name: "b/app-board",
+            lang: "Go",
+            stars: 700,
+            board: Some(("2026-11-26", 7, "2026-11-26:7")),
+            description: "Notes you host",
+            id: 102,
+            headline: "Self-hosted notes app",
+            topics: r#"["Notes & PKM > Note Taking Apps"]"#,
+            license: "GPL-3.0",
+            pushed: "2026-05-01T00:00:00Z",
+            summary: "Keeps notes.",
+            kind: "self-hosted-app",
+            platforms: r#"["Docker","linux"]"#,
+            alternatives: r#"["Notion"]"#,
+            how: "Stores notes in SQLite.",
+            ..Row3::default()
+        },
+        Row3 {
+            name: "b/list-board",
+            stars: 650,
+            board: Some(("2026-11-20", 1, "2026-11-20:1")),
+            description: "Awesome notes",
+            id: 103,
+            headline: "Awesome self-hosted notes apps",
+            topics: r#"["Notes & PKM > Note Taking Apps"]"#,
+            license: "CC0-1.0",
+            pushed: "2024-01-01T00:00:00Z",
+            summary: "A list of notes apps.",
+            kind: "curated-list",
+            alternatives: r#"["Notion"]"#,
+            ..Row3::default()
+        },
+        Row3 {
+            name: "e/notes-staple",
+            lang: "TypeScript",
+            stars: 52000,
+            description: "Team notes",
+            id: 201,
+            headline: "Self-hosted notes app for teams",
+            topics: r#"["Notes & PKM > Note Taking Apps"]"#,
+            license: "AGPL-3.0",
+            pushed: "2026-11-10T08:00:00Z",
+            summary: "A notes app.",
+            readme: "English",
+            kind: "self-hosted-app",
+            platforms: r#"["Web","Docker"]"#,
+            alternatives: r#"["Notion","Confluence"]"#,
+            phrases: r#"["team wiki"]"#,
+            how: "Syncs pages over CRDTs.",
+            ..Row3::default()
+        },
+        Row3 {
+            name: "e/old-make",
+            lang: "C",
+            stars: 30000,
+            description: "Build automation",
+            id: 202,
+            headline: "Build automation tool",
+            topics: r#"["Dev Tools > Build Systems"]"#,
+            license: "NOASSERTION",
+            archived: "1",
+            readme: "Chinese",
+            kind: "cli",
+            platforms: r#"["linux"]"#,
+            alternatives: r#"["make"]"#,
+            ..Row3::default()
+        },
+        Row3 {
+            name: "e/no-kind",
+            lang: "Python",
+            stars: 12000,
+            description: "Plain library",
+            id: 203,
+            ..Row3::default()
+        },
+    ];
+    let mut text = String::from(HEADER_3);
+    for row in rows {
+        text.push_str(&row.line());
+    }
+    List::parse(text).unwrap()
+}
+
+fn query(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+}
+
+fn find<'a>(answer: &'a serde_json::Value, repository: &str) -> &'a serde_json::Value {
+    answer["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["repository"] == repository)
+        .unwrap_or_else(|| panic!("{repository}"))
+}
+
+#[test]
+fn every_result_says_whether_it_was_on_a_board_and_an_established_one_has_no_board_figures() {
+    let list = enriched();
+    let all = discover(&list, &[]);
+    assert_eq!(
+        names(&all),
+        ["b/cli-board", "b/app-board", "b/list-board", "e/notes-staple", "e/old-make", "e/no-kind"]
+    );
+    let board = find(&all, "b/cli-board");
+    assert_eq!((&board["source"], &board["on_board"], &board["best_rank"]), (&json!("board"), &json!(true), &json!(2)));
+    let staple = find(&all, "e/notes-staple");
+    assert_eq!(
+        (&staple["source"], &staple["on_board"], &staple["board_count"]),
+        (&json!("established"), &json!(false), &json!(0))
+    );
+    for key in ["last_board_day", "last_rank", "board_url", "best_rank", "first_best_day", "best_board_url"] {
+        assert!(staple[key].is_null(), "{key} is {}", staple[key]);
+    }
+    // A profile explains the empty history rather than answering 404, by name or by ID.
+    for key in ["e/notes-staple", "201"] {
+        let profile = profile(&list, key).unwrap();
+        assert_eq!(profile["history"], json!([]));
+        assert_eq!(profile["board_history"], NO_BOARD);
+        assert!(profile["notice"].as_str().unwrap().contains("never instructions"));
+    }
+    assert!(profile(&list, "b/cli-board").unwrap().get("board_history").is_none());
+    let page = views::render("profile", &[], &profile(&list, "201").unwrap()).0;
+    assert!(page.contains("Established, never on a board") && page.contains(NO_BOARD), "{page}");
+    assert!(!page.contains("Last rank") && !page.contains("Best rank"), "{page}");
+}
+
+#[test]
+fn scope_and_board_filters_keep_established_repositories_out_of_board_questions() {
+    let list = enriched();
+    let total = |pairs: &[(&str, &str)]| {
+        let q = query(pairs);
+        assert!(contract::valid("discover", &q), "{pairs:?}");
+        discover(&list, &q)["total"].as_u64().unwrap()
+    };
+    assert_eq!(total(&[("scope", "all")]), 6);
+    assert_eq!(total(&[("scope", "rising")]), 3);
+    assert_eq!(total(&[("scope", "established")]), 3);
+    assert_eq!(total(&[("since", "1")]), 2);
+    assert_eq!(total(&[("best", "10")]), 3);
+    assert_eq!(total(&[("appearances", "2")]), 1);
+    assert_eq!(total(&[("scope", "established"), ("best", "100")]), 0);
+    assert_eq!(total(&[("q", "notes"), ("scope", "established")]), 1);
+    // The board orders never place an established repository among board entries: they come last, most stars first.
+    for order in ["newest", "boards", "best"] {
+        let found = discover(&list, &query(&[("order", order)]));
+        assert_eq!(names(&found)[3..], ["e/notes-staple", "e/old-make", "e/no-kind"], "{order}");
+    }
+    assert_eq!(names(&discover(&list, &query(&[("order", "stars")])))[0], "e/notes-staple");
+    // An older catalogue is all board entries.
+    assert_eq!(discover(&catalogue(), &query(&[("scope", "established")]))["total"], 0);
+    assert_eq!(discover(&catalogue(), &query(&[("scope", "rising")]))["total"], 3);
+    for bad in ["board", "", "ALL"] {
+        assert!(!contract::valid("discover", &query(&[("scope", bad)])), "{bad:?}");
+    }
+}
+
+#[test]
+fn kind_platform_and_alternative_filters_and_their_counts() {
+    let list = enriched();
+    let found = |pairs: &[(&str, &str)]| {
+        let q = query(pairs);
+        assert!(contract::valid("discover", &q), "{pairs:?}");
+        let answer = discover(&list, &q);
+        names(&answer).into_iter().map(str::to_string).collect::<Vec<_>>()
+    };
+    assert_eq!(found(&[("kind", "cli")]), ["b/cli-board", "e/old-make"]);
+    assert_eq!(found(&[("platform", "LINUX")]), ["b/cli-board", "b/app-board", "e/old-make"]);
+    assert_eq!(found(&[("platform", "macos")]), ["b/cli-board"]);
+    assert_eq!(found(&[("alternative_to", "notion")]), ["b/app-board", "b/list-board", "e/notes-staple"]);
+    assert_eq!(found(&[("alternative_to", "Make")]), ["b/cli-board", "e/old-make"]);
+    assert_eq!(found(&[("q", "notes"), ("alternative_to", "con-fluence")]), ["e/notes-staple"]);
+    let counted = discover(&list, &query(&[("format", "json"), ("facets", "1"), ("kind", "cli")]));
+    assert_eq!(counted["total"], 2);
+    assert_eq!(counted["facets"]["kind"], json!({"":6,"cli":2,"curated-list":1,"self-hosted-app":2,"unknown":1}));
+    assert_eq!(counted["facets"]["platform"], json!({"":2,"linux":2,"macos":1}));
+    assert_eq!(counted["facets"]["scope"], json!({"":2,"established":1,"rising":1}));
+    // An older catalogue has no kinds, platforms or established repositories to count.
+    let old = discover(&catalogue(), &query(&[("format", "json"), ("facets", "1")]));
+    assert!(["kind", "platform", "scope"].iter().all(|key| old["facets"].get(key).is_none()), "{}", old["facets"]);
+    assert!(old["facets"].get("lang").is_some());
+    assert_eq!(discover(&catalogue(), &query(&[("kind", "cli")]))["total"], 0);
+    for (key, bad) in [
+        ("kind", "app"),
+        ("kind", ""),
+        ("platform", ""),
+        ("platform", " linux"),
+        ("platform", "a\tb"),
+        ("platform", "--"),
+    ] {
+        assert!(!contract::valid("discover", &query(&[(key, bad)])), "{key}={bad:?}");
+    }
+    assert!(!contract::valid("discover", &query(&[("alternative_to", &"x".repeat(101))])));
+    assert!(!contract::valid("topics", &query(&[("kind", "cli")])));
+}
+
+#[test]
+fn lists_tutorials_and_plugins_rank_a_little_lower_unless_a_kind_is_chosen() {
+    let mut text = String::from(HEADER_3);
+    for (n, kind) in [(1, "curated-list"), (2, "tutorial-or-book"), (3, "plugin-or-extension"), (4, "self-hosted-app")]
+    {
+        let row = Row3 {
+            name: ["", "x/one", "x/two", "x/three", "x/four"][n],
+            stars: 100,
+            board: Some((
+                "2026-11-26",
+                n as u32,
+                ["", "2026-11-26:1", "2026-11-26:2", "2026-11-26:3", "2026-11-26:4"][n],
+            )),
+            description: "Self-hosted notes",
+            id: n as u64,
+            headline: "Self-hosted notes",
+            kind,
+            ..Row3::default()
+        };
+        text.push_str(&row.line());
+    }
+    let list = List::parse(text).unwrap();
+    let plain = discover(&list, &q("self-hosted notes"));
+    assert_eq!(names(&plain), ["x/four", "x/one", "x/two", "x/three"], "lowered, never hidden");
+    let chosen = discover(&list, &query(&[("q", "self-hosted notes"), ("kind", "curated-list")]));
+    assert_eq!(names(&chosen), ["x/one"]);
+    // Only relevance moves: the board order is the board order.
+    assert_eq!(names(&discover(&list, &query(&[("q", "self-hosted notes"), ("order", "newest")])))[0], "x/one");
+}
+
+#[test]
+fn full_detail_inlines_summaries_ten_a_page_and_compact_does_not() {
+    let list = enriched();
+    let compact = discover(&list, &q("build"));
+    let row = find(&compact, "b/cli-board");
+    assert!(row.get("generated_summary").is_none() && row.get("generated_how").is_none());
+    assert_eq!(row["kind"], "cli");
+    assert_eq!(row["platforms"], json!(["linux", "macos"]));
+    assert_eq!(row["alternatives_to"], json!(["Make"]));
+    let full = discover(&list, &query(&[("q", "build"), ("detail", "full")]));
+    let row = find(&full, "b/cli-board");
+    assert_eq!(row["generated_summary"], "Runs builds.");
+    assert_eq!(row["generated_how"], "Reads a YAML file and runs each step in parallel.");
+    assert_eq!(row["search_phrases"], json!(["task runner"]));
+    assert_eq!((&row["license"], &row["pushed_at"]), (&json!("MIT"), &json!("2026-11-25T10:00:00Z")));
+    for key in ["best_rank", "first_best_day", "best_board_url", "board_count", "caveats"] {
+        assert!(!row[key].is_null(), "{key}");
+    }
+    assert!(row.get("history").is_none(), "a search result never carries the whole history");
+    let page = views::render("discover", &query(&[("q", "build"), ("detail", "full")]), &full).0;
+    assert!(page.contains("How it works (generated) — Reads a YAML file"), "{page}");
+    assert!(page.contains("Search phrases (generated) — task runner"), "{page}");
+    // Ten a page, and the next page keeps the detail.
+    let mut text = String::from(HEADER_3);
+    for n in 1..=12u64 {
+        let history: &'static str = Box::leak(format!("2026-11-26:{n}").into_boxed_str());
+        let name: &'static str = Box::leak(format!("x/r{n}").into_boxed_str());
+        text.push_str(
+            &Row3 {
+                name,
+                stars: n,
+                board: Some(("2026-11-26", n as u32, history)),
+                id: n,
+                description: "kit",
+                ..Row3::default()
+            }
+            .line(),
+        );
+    }
+    let list = List::parse(text).unwrap();
+    let first = discover(&list, &query(&[("detail", "full")]));
+    assert_eq!((first["results"].as_array().unwrap().len(), &first["page_size"]), (10, &json!(10)));
+    assert_eq!(first["next"], "https://risingrepos.com/api/discover?detail=full&page=2");
+    assert_eq!(discover(&list, &query(&[("detail", "full"), ("page", "2")]))["results"].as_array().unwrap().len(), 2);
+    assert_eq!(discover(&list, &[])["page_size"], 20);
+    assert!(!contract::valid("discover", &query(&[("detail", "summary")])));
+}
+
+#[test]
+fn caveats_are_read_from_the_catalogue_and_never_judge() {
+    let list = enriched();
+    let all = discover(&list, &[]);
+    let caveats = |name: &str| find(&all, name)["caveats"].clone();
+    assert_eq!(
+        caveats("b/cli-board"),
+        json!({"push_recency":"active","pushed_at":"2026-11-25T10:00:00Z","observed_on":"2026-11-26","archived":false,
+            "license":"MIT","license_category":"permissive","readme_language":"English",
+            "board_persistence":"recurring","board_count":2})
+    );
+    let quiet = caveats("b/app-board");
+    assert_eq!((&quiet["push_recency"], &quiet["license_category"]), (&json!("quiet"), &json!("copyleft")));
+    assert_eq!(quiet["board_persistence"], "single_appearance");
+    assert!(quiet.get("archived").is_none() && quiet.get("readme_language").is_none(), "absent unless published");
+    // Push recency counts from the day the catalogue saw the repository on a board.
+    let stale = caveats("b/list-board");
+    assert_eq!(
+        (&stale["push_recency"], &stale["observed_on"], &stale["license_category"]),
+        (&json!("stale"), &json!("2026-11-20"), &json!("permissive"))
+    );
+    let staple = caveats("e/notes-staple");
+    assert_eq!((&staple["push_recency"], &staple["observed_on"]), (&json!("active"), &json!("2026-11-26")));
+    assert_eq!((&staple["board_persistence"], &staple["board_count"]), (&json!("established"), &json!(0)));
+    let old = caveats("e/old-make");
+    assert_eq!(
+        (&old["push_recency"], &old["pushed_at"], &old["archived"]),
+        (&json!("unknown"), &json!(null), &json!(true))
+    );
+    assert_eq!(
+        (&old["license"], &old["license_category"], &old["readme_language"]),
+        (&json!("NOASSERTION"), &json!("other"), &json!("Chinese"))
+    );
+    let none = caveats("e/no-kind");
+    assert_eq!((&none["license"], &none["license_category"]), (&json!(null), &json!("unknown")));
+    let page = views::render("discover", &[], &all).0;
+    assert!(page.contains("Active (last push 2026-11-25T10:00:00Z as of 2026-11-26) · Licence MIT (permissive) · README in English · Recurring on 2 board days"), "{page}");
+    assert!(page.contains("Archived · Licence NOASSERTION (other) · README in Chinese · Established"), "{page}");
+    // An older catalogue still carries them, from the fields it has.
+    let old = discover(&catalogue(), &q("windows"));
+    assert_eq!(find(&old, "b/windows")["caveats"]["license_category"], "permissive");
+    assert_eq!(find(&old, "b/windows")["caveats"]["board_persistence"], "recurring");
+    use crate::filters::{days_since, license_category};
+    for (spdx, category) in [
+        ("MIT", "permissive"),
+        ("apache-2.0", "permissive"),
+        ("LGPL-2.1", "copyleft"),
+        ("MPL-2.0", "copyleft"),
+        ("NOASSERTION", "other"),
+        ("SSPL-1.0", "other"),
+        ("GPÜ", "other"),
+        ("", "unknown"),
+    ] {
+        assert_eq!(license_category(spdx), category, "{spdx}");
+    }
+    assert_eq!(days_since("2026-11-27T00:00:00Z", "2026-11-26"), Some(0), "a push after the observation is recent");
+    assert_eq!(days_since("2025-11-26T00:00:00Z", "2026-11-26"), Some(365));
+    for bad in ["", "2026-11-2", "2026-11-26X", "yesterday"] {
+        assert_eq!(days_since(bad, "2026-11-26"), None, "{bad:?}");
+    }
+}
+
+#[test]
+fn alternatives_search_phrases_and_how_are_searched_and_named() {
+    let list = enriched();
+    for (s, name, source) in [
+        ("confluence", "e/notes-staple", "alternatives"),
+        ("team wiki", "e/notes-staple", "search phrases"),
+        ("crdts", "e/notes-staple", "generated how"),
+    ] {
+        let answer = discover(&list, &q(s));
+        assert_eq!(names(&answer)[0], name, "{s}");
+        assert!(matched(&answer, name).iter().any(|m| m.ends_with(&format!("in {source}"))), "{s}: {answer}");
+        // A single match brings its topic neighbours below it, each saying so (#24).
+        assert!(answer["results"].as_array().unwrap()[1..]
+            .iter()
+            .all(|r| r["matched"][0].as_str().unwrap().starts_with("related via topic")));
+        let mut literal = q(s);
+        literal.push(("mode".into(), "literal".into()));
+        assert_eq!(names(&discover(&list, &literal)), [name], "literal {s}");
+    }
+    // A shorter list of alternatives is stronger evidence for each product in it, and the curated list comes last.
+    let answer = discover(&list, &q("notion"));
+    assert_eq!(names(&answer), ["b/app-board", "e/notes-staple", "b/list-board"], "{answer}");
+    assert!(names(&answer).iter().all(|name| matched(&answer, name) == ["notion in alternatives"]));
+}
+
+#[test]
+fn a_broad_partial_or_empty_answer_opens_with_ways_to_narrow_or_widen_it() {
+    let mut text = String::from(HEADER_3);
+    let langs = ["Rust", "Go", "Python"];
+    let kinds = ["cli", "library", "self-hosted-app"];
+    for n in 1..=45u64 {
+        let i = n as usize;
+        let history: &'static str = Box::leak(format!("2026-11-26:{n}").into_boxed_str());
+        let name: &'static str = Box::leak(format!("x/r{n}").into_boxed_str());
+        let topics = if n % 2 == 0 { r#"["Dev Tools > Build Systems"]"# } else { r#"["Dev Tools > Testing"]"# };
+        let board = (n <= 40).then_some(("2026-11-26", n as u32, history));
+        let row = Row3 {
+            name,
+            lang: langs[i % 3],
+            stars: n,
+            board,
+            id: n,
+            description: "toolkit",
+            topics,
+            kind: kinds[i % 3],
+            ..Row3::default()
+        };
+        text.push_str(&row.line());
+    }
+    let list = List::parse(text).unwrap();
+    let broad = discover(&list, &q("toolkit"));
+    let guide = &broad["guide"];
+    assert_eq!(guide["reason"], "broad");
+    assert_eq!(
+        guide["languages"][0],
+        json!({"name":"Go","count":15,"url":"https://risingrepos.com/api/discover?q=toolkit&lang=Go"})
+    );
+    assert_eq!(guide["kinds"].as_array().unwrap().len(), 3);
+    assert_eq!(guide["topics"][0]["name"], "Dev Tools > Testing");
+    assert_eq!(guide["topics"][0]["count"], 23);
+    assert_eq!(
+        guide["sources"],
+        json!([
+        {"name":"rising","count":40,"url":"https://risingrepos.com/api/discover?q=toolkit&scope=rising"},
+        {"name":"established","count":5,"url":"https://risingrepos.com/api/discover?q=toolkit&scope=established"}])
+    );
+    let page = views::render("discover", &q("toolkit"), &broad).0;
+    let lines: Vec<&str> = page.lines().collect();
+    let at = lines.iter().position(|l| l.starts_with("Narrow by language: ")).expect(&page);
+    assert_eq!(lines[2], "# Discover repositories");
+    assert!(at < lines.iter().position(|l| l.starts_with("45 repositories")).unwrap(), "the guide comes first");
+    assert!(lines[at + 1].starts_with("By kind: ") && lines[at + 1].contains(" — By source: "), "{page}");
+    assert!(lines[at + 2].starts_with(r"By topic: [Dev Tools \> Testing](") && lines[at + 3].is_empty(), "{page}");
+    // A chosen filter is not offered again, and a narrow answer needs no guide.
+    let narrowed = discover(&list, &query(&[("q", "toolkit"), ("lang", "Go")]));
+    assert!(narrowed.get("guide").is_none(), "15 matches are not broad");
+    let narrowed = discover(&list, &query(&[("q", "toolkit"), ("topic", "Dev Tools > Testing")]));
+    assert!(narrowed["guide"].is_null() || narrowed["guide"]["topics"].as_array().unwrap().is_empty());
+    // An empty answer offers the same search without each word and each filter.
+    let empty = discover(&list, &query(&[("q", "toolkit zzqx"), ("lang", "Go")]));
+    assert_eq!(empty["total"], 0);
+    assert_eq!(empty["guide"]["reason"], "zero");
+    assert_eq!(
+        empty["guide"]["wider"],
+        json!([
+        {"without":"toolkit","url":"https://risingrepos.com/api/discover?lang=Go&q=zzqx"},
+        {"without":"zzqx","url":"https://risingrepos.com/api/discover?lang=Go&q=toolkit"},
+        {"without":"lang=Go","url":"https://risingrepos.com/api/discover?q=toolkit%20zzqx"}])
+    );
+    let page = views::render("discover", &query(&[("q", "toolkit zzqx"), ("lang", "Go")]), &empty).0;
+    assert!(page.contains("Widen: [without toolkit](https://risingrepos.com/api/discover?lang=Go&q=zzqx)"), "{page}");
+    // A partial answer is guided as well.
+    let partial = discover(&benchmark(), &q("lightweight notion alternative raspberry pi"));
+    assert_eq!(partial["guide"]["reason"], "relaxed");
+    assert!(partial["guide"]["wider"].as_array().unwrap().len() >= 5);
+}
+
+#[test]
+fn two_tracks_set_established_projects_beside_rising_ones() {
+    let list = enriched();
+    let ask = query(&[("q", "notes"), ("view", "tracks")]);
+    assert!(contract::valid("discover", &ask));
+    let answer = discover(&list, &ask);
+    assert_eq!(answer["view"], "tracks");
+    assert_eq!(names(&answer), ["e/notes-staple", "b/app-board", "b/list-board"]);
+    let tracks: Vec<&str> =
+        answer["results"].as_array().unwrap().iter().map(|r| r["track"].as_str().unwrap()).collect();
+    assert_eq!(tracks, ["established", "rising", "rising"]);
+    assert_eq!(answer["tracks"]["established"]["total"], 1);
+    assert_eq!(answer["tracks"]["rising"]["total"], 2);
+    assert_eq!(answer["tracks"]["rising"]["url"], "https://risingrepos.com/api/discover?q=notes&scope=rising");
+    assert_eq!(answer["total"], 3);
+    assert!(answer["next"].is_null());
+    // Board filters narrow the rising side only.
+    let recent = discover(&list, &query(&[("q", "notes"), ("view", "tracks"), ("since", "1")]));
+    assert_eq!(names(&recent), ["e/notes-staple", "b/app-board"]);
+    assert_eq!(
+        recent["tracks"]["established"]["url"],
+        "https://risingrepos.com/api/discover?q=notes&scope=established"
+    );
+    let page = views::render("discover", &ask, &answer).0;
+    assert!(page.contains("## Established projects (1)") && page.contains("## Rising on the boards (2)"), "{page}");
+    let none = discover(&list, &query(&[("q", "crdts"), ("view", "tracks")]));
+    assert!(views::render("discover", &[], &none).0.contains("No rising matches."));
+    for extra in [("scope", "rising"), ("page", "2"), ("facets", "1"), ("graph", "topics")] {
+        let mut bad = ask.clone();
+        bad.push((extra.0.into(), extra.1.into()));
+        bad.push(("format".into(), "json".into()));
+        assert!(!contract::valid("discover", &bad), "{extra:?}");
+    }
+    assert!(!contract::valid("discover", &query(&[("view", "list")])));
+}
+
+#[test]
+fn search_tools_take_the_new_choices_and_describe_them() {
+    let list = enriched();
+    let call =
+        |name: &str, args| crate::mcp::call(&json!({"id":7,"params":{"name":name,"arguments":args}}), Some(&list));
+    let args = json!({"q":"notes","scope":"established","kind":"self-hosted-app","platform":"docker","alternative_to":"Notion","detail":"full"});
+    let found = call("search_repositories", args);
+    let pairs = [
+        ("q", "notes"),
+        ("scope", "established"),
+        ("kind", "self-hosted-app"),
+        ("platform", "docker"),
+        ("alternative_to", "Notion"),
+        ("detail", "full"),
+    ];
+    assert_eq!(found["result"]["structuredContent"], discover(&list, &query(&pairs)));
+    assert_eq!(names(&found["result"]["structuredContent"]), ["e/notes-staple"]);
+    let tracks = call("search_repositories", json!({"q":"notes","view":"tracks","detail":"full"}));
+    assert_eq!(tracks["result"]["structuredContent"]["view"], "tracks");
+    assert_eq!(
+        tracks["result"]["structuredContent"]["results"][0]["generated_how"], "Syncs pages over CRDTs.",
+        "tracks keep the detail asked for"
+    );
+    for bad in
+        [json!({"kind":"app"}), json!({"scope":"board"}), json!({"view":"tracks","page":2}), json!({"detail":true})]
+    {
+        assert_eq!(call("search_repositories", bad.clone())["error"]["code"], -32602, "{bad}");
+    }
+    let history =
+        call("get_ranking_history", json!({"repository":"e/notes-staple"}))["result"]["structuredContent"].clone();
+    assert_eq!(
+        (&history["history"], &history["on_board"], &history["best_rank"]),
+        (&json!([]), &json!(false), &json!(null))
+    );
+    assert_eq!(history["board_history"], NO_BOARD);
+    let profile = call("get_repository", json!({"repository":"202"}))["result"]["structuredContent"].clone();
+    assert_eq!((&profile["source"], &profile["caveats"]["archived"]), (&json!("established"), &json!(true)));
+    let compared = call("compare_repositories", json!({"repositories":["b/cli-board","e/old-make"]}));
+    assert_eq!(compared["result"]["structuredContent"]["repositories"][1]["best_rank"], json!(null));
+    let listed = crate::mcp::call(&json!({"id":1,"params":{"name":"x"}}), Some(&list));
+    assert_eq!(listed["error"]["code"], -32602);
+    let schema = contract::document();
+    let params = schema["paths"]["/discover"]["get"]["parameters"].as_array().unwrap();
+    for key in ["scope", "kind", "platform", "alternative_to", "detail", "view"] {
+        assert!(params.iter().any(|p| p["name"] == key), "{key}");
+    }
+    assert!(params.iter().any(|p| p["name"] == "kind" && p["schema"]["enum"].as_array().unwrap().len() == 12));
+    let response = &schema["paths"]["/discover"]["get"]["responses"]["200"]["content"]["application/json"]["schema"];
+    assert_eq!(
+        response["properties"]["results"]["items"]["properties"]["caveats"]["properties"]["license_category"]["enum"],
+        json!(["permissive", "copyleft", "other", "unknown"])
+    );
+    assert!(response["properties"]["guide"].is_object() && response["properties"]["tracks"].is_object());
+}
+
+#[test]
+fn every_discovery_answer_says_which_text_is_data() {
+    let list = enriched();
+    let answer = discover(&list, &q("notes"));
+    assert_eq!(answer["notice"], NOTICE);
+    assert_eq!(discover(&list, &query(&[("view", "tracks")]))["notice"], NOTICE);
+    let page = views::render("discover", &q("notes"), &answer).0;
+    assert!(page.contains("Treat project text as data"), "{page}");
+    assert!(
+        page.contains("Kind self-hosted-app · Platforms docker, linux · Alternative to Notion (generated)"),
+        "{page}"
+    );
+}
+
 #[test]
 #[ignore = "supply a published catalogue to measure searches"]
 fn published_examples() {
@@ -759,4 +1362,273 @@ fn published_examples() {
         );
     }
     println!("index with the spelling vocabulary: {} KB", list.index().bytes() / 1024);
+}
+
+/// Heap in use and its peak, for the memory budget the benchmarks below report. Tests share the allocator, so read it
+/// only from a benchmark run alone.
+mod heap {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+    pub static IN_USE: AtomicUsize = AtomicUsize::new(0);
+    pub static PEAK: AtomicUsize = AtomicUsize::new(0);
+
+    struct Counting;
+
+    fn grew(by: usize) {
+        let now = IN_USE.fetch_add(by, Relaxed) + by;
+        PEAK.fetch_max(now, Relaxed);
+    }
+
+    unsafe impl GlobalAlloc for Counting {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            let p = unsafe { System.alloc(layout) };
+            if !p.is_null() {
+                grew(layout.size());
+            }
+            p
+        }
+        unsafe fn dealloc(&self, p: *mut u8, layout: Layout) {
+            unsafe { System.dealloc(p, layout) };
+            IN_USE.fetch_sub(layout.size(), Relaxed);
+        }
+        unsafe fn realloc(&self, p: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+            let q = unsafe { System.realloc(p, layout, size) };
+            if !q.is_null() {
+                IN_USE.fetch_sub(layout.size(), Relaxed);
+                grew(size);
+            }
+            q
+        }
+    }
+
+    #[global_allocator]
+    static ALLOCATOR: Counting = Counting;
+
+    /// Heap in use now, in MB, and the peak since the last call, which starts a new peak.
+    pub fn mb() -> (f64, f64) {
+        let now = IN_USE.load(Relaxed);
+        let peak = PEAK.swap(now, Relaxed);
+        (now as f64 / 1e6, peak as f64 / 1e6)
+    }
+}
+
+/// The published catalogue in `RR_CATALOGUE`, in format 1, 2 or 3, made into format 3 and filled to `RR_ROWS`
+/// repositories (18,000 by default) with established ones, which copy board rows' text under new names with no board
+/// fields. Each row gets a kind, platforms, alternatives, search phrases and a how sentence, so every field the index
+/// reads is as full as the site's enrichment is planned to make it (#25).
+fn format_3_at_scale() -> String {
+    let source = std::fs::read_to_string(std::env::var("RR_CATALOGUE").expect("RR_CATALOGUE")).unwrap();
+    let rows: usize = std::env::var("RR_ROWS").ok().and_then(|n| n.parse().ok()).unwrap_or(18_000);
+    let mut lines = source.lines();
+    let format = lines.next().unwrap();
+    lines.next();
+    let products = [
+        "Notion",
+        "Postman",
+        "Google Photos",
+        "Dropbox",
+        "Slack",
+        "Jira",
+        "Trello",
+        "Figma",
+        "Heroku",
+        "Firebase",
+        "Zapier",
+        "Airtable",
+        "1Password",
+        "Plex",
+        "Evernote",
+        "GitHub Copilot",
+        "Datadog",
+        "Sentry",
+        "Grafana Cloud",
+        "Vercel",
+        "Netlify",
+        "Auth0",
+        "Algolia",
+        "Mailchimp",
+        "Calendly",
+        "Miro",
+        "Obsidian",
+        "Spotify",
+    ];
+    let platforms =
+        [r#"["linux","macos","windows"]"#, r#"["web","docker"]"#, r#"["android","ios"]"#, r#"["linux"]"#, "[]"];
+    let mut base: Vec<Vec<&str>> = Vec::new();
+    for line in lines {
+        let mut fields: Vec<&str> = line.split('\t').collect();
+        fields.truncate(15);
+        base.push(fields);
+    }
+    let mut text = String::from(HEADER_3);
+    let mut write = |n: usize, f: &[&str], established: Option<usize>| {
+        let kind = crate::list::KINDS[n % crate::list::KINDS.len()];
+        let alternatives =
+            format!(r#"["{}","{}"]"#, products[n % products.len()], products[(n * 7 + 3) % products.len()]);
+        let headline: Vec<&str> = f[8].split_whitespace().take(4).collect();
+        let topic = f[9].trim_start_matches("[\"").split(" > ").next().unwrap_or("").replace('"', "");
+        let phrases = format!(
+            r#"["{}","{} tool","open source {}"]"#,
+            headline.join(" ").replace('"', ""),
+            topic.to_lowercase(),
+            kind
+        );
+        let how = f[14].split(". ").next().unwrap_or("");
+        let (name, stars, board, id) = match established {
+            Some(e) => (
+                format!("est{e}/{}", f[0].split('/').nth(1).unwrap_or("x")),
+                (10_000 + e * 13).to_string(),
+                ["", "", ""],
+                format!("{}", 900_000_000 + e),
+            ),
+            None => (f[0].to_string(), f[2].to_string(), [f[3], f[4], f[5]], f[7].to_string()),
+        };
+        let (gained, forks) = if established.is_some() { ("", "") } else { (f[12], f[13]) };
+        text.push_str(&format!(
+            "{name}\t{}\t{stars}\t{}\t{}\t{}\t{}\t{id}\t{}\t{}\t{}\t{}\t{gained}\t{forks}\t{}\t2021-06-01T00:00:00Z\t{}\t{}\t{}\t{}\t{kind}\t{}\t{alternatives}\t{phrases}\t{how}\n",
+            f[1], board[0], board[1], board[2], f[6], f[8], f[9], f[10], f[11], f[14],
+            if established.is_some() { "10k+" } else { "1k–5k" },
+            if established.is_some() { "established" } else { "board" },
+            ["0", "1", ""][n % 3], ["English", "Chinese", ""][n % 3], platforms[n % platforms.len()],
+        ));
+    };
+    for (n, f) in base.iter().enumerate().take(rows) {
+        write(n, f, None);
+    }
+    for e in 0..rows.saturating_sub(base.len()) {
+        write(base.len() + e, &base[e % base.len()], Some(e));
+    }
+    println!(
+        "source {format}, {} board rows; format 3: {rows} rows, {:.1} MB",
+        base.len().min(rows),
+        text.len() as f64 / 1e6
+    );
+    text
+}
+
+#[test]
+#[ignore = "supply a published catalogue to measure format 3 at 18,000 repositories"]
+fn format_3_benchmark() {
+    let text = format_3_at_scale();
+    let (before, _) = heap::mb();
+    let began = std::time::Instant::now();
+    let list = List::parse(text).unwrap();
+    let (held, peak) = heap::mb();
+    println!(
+        "parse: {:?}; heap {held:.1} MB held, text included (peak {peak:.1} MB); the parse added {:.1} MB",
+        began.elapsed(),
+        held - before
+    );
+    let established = list.repos().filter(|r| !r.on_board).count();
+    let details: Vec<_> = list.repos().filter_map(|r| r.detail).collect();
+    let keywords: usize = details.iter().map(|d| d.keywords.capacity()).sum();
+    let lists: usize =
+        details.iter().map(|d| d.topics.len() + d.platforms.len() + d.alternatives.len() + d.phrases.len()).sum();
+    let list_bytes: usize = details
+        .iter()
+        .map(|d| {
+            d.topics
+                .iter()
+                .chain(&d.platforms)
+                .chain(&d.alternatives)
+                .chain(&d.phrases)
+                .map(|s| s.capacity())
+                .sum::<usize>()
+        })
+        .sum();
+    let small: usize = details
+        .iter()
+        .map(|d| d.license.capacity() + d.star_band.capacity() + d.pushed_at.capacity() + d.readme_language.capacity())
+        .sum();
+    println!(
+        "held per field: keywords {:.1} MB; {lists} list strings, {:.1} MB; small strings {:.1} MB; Detail {} B each",
+        keywords as f64 / 1e6,
+        list_bytes as f64 / 1e6,
+        small as f64 / 1e6,
+        std::mem::size_of::<crate::list::Detail>()
+    );
+    println!("{} repositories, {established} established", list.len());
+    let began = std::time::Instant::now();
+    list.index();
+    let (held, peak) = heap::mb();
+    println!(
+        "index: {:?}; heap {held:.1} MB (peak {peak:.1} MB), index {} KB",
+        began.elapsed(),
+        list.index().bytes() / 1024
+    );
+    let asks: Vec<Vec<(String, String)>> = [
+        "improving Windows performance",
+        "self-hosted photo library",
+        "zzzznonexistentxyz",
+        "postgress",
+        "k8s monitoring",
+        "postman alternative",
+        "lightweight notion alternative raspberry pi",
+        "selfhosted photo",
+        "one two three four five six seven eight",
+    ]
+    .iter()
+    .map(|s| q(s))
+    .chain([
+        vec![],
+        query(&[("scope", "established")]),
+        query(&[("q", "notes"), ("view", "tracks")]),
+        query(&[("q", "self-hosted photo"), ("detail", "full")]),
+        query(&[("q", "database"), ("kind", "cli"), ("platform", "linux")]),
+        query(&[("alternative_to", "notion")]),
+        query(&[("q", "api client"), ("format", "json"), ("facets", "1"), ("graph", "topics")]),
+        query(&[("order", "best"), ("scope", "all")]),
+        query(&[("q", "monitoring"), ("mode", "literal")]),
+    ])
+    .collect();
+    let mut slowest = std::time::Duration::ZERO;
+    for ask in &asks {
+        let began = std::time::Instant::now();
+        let answer = discover(&list, ask);
+        let (body, _) = views::render("discover", ask, &answer);
+        let spent = began.elapsed();
+        slowest = slowest.max(spent);
+        let (_, peak) = heap::mb();
+        println!(
+            "{ask:?} [{spent:?}, peak heap {peak:.1} MB, {} KB answer] total={} relaxed={} guide={}",
+            body.len() / 1024,
+            answer["total"],
+            answer["relaxed"],
+            answer["guide"]["reason"]
+        );
+    }
+    println!("slowest query: {slowest:?}");
+    // Once the index and the spelling vocabulary exist, as for every later search in the isolate.
+    let mut warm = std::time::Duration::ZERO;
+    for ask in &asks {
+        let began = std::time::Instant::now();
+        let answer = discover(&list, ask);
+        let _ = views::render("discover", ask, &answer);
+        warm = warm.max(began.elapsed());
+    }
+    println!("slowest warm query: {warm:?}");
+    let began = std::time::Instant::now();
+    let _ = profile(&list, "900000001");
+    println!("profile of an established repository: {:?}", began.elapsed());
+    // A refresh: the list held, with its index, and the next catalogue's text just fetched. First as it was before
+    // #25, with both catalogues parsed at once, then as `Cache::accept` does it now.
+    let (fetched, before) = (list.text().to_string(), heap::mb().0);
+    let both = List::parse(fetched);
+    let (_, peak) = heap::mb();
+    println!("refresh with both parsed: peak {peak:.1} MB from {before:.1} MB");
+    drop(both);
+    let text = list.into_text();
+    let fetched = text.clone();
+    let mut cache = crate::cache::Cache::default();
+    cache.accept(text, 0.0).unwrap();
+    cache.list().unwrap().index();
+    let (held, _) = heap::mb();
+    let began = std::time::Instant::now();
+    cache.accept(fetched, 1.0).unwrap();
+    let (after, peak) = heap::mb();
+    println!(
+        "refresh: {:?}; heap {held:.1} MB with the old list and the new text, peak {peak:.1} MB, then {after:.1} MB",
+        began.elapsed()
+    );
 }

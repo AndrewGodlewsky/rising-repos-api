@@ -59,10 +59,23 @@ impl Cache {
     }
 
     /// Take the site's `text` as the list. A text that cannot be read leaves the list held as it was.
+    ///
+    /// Only the old list's text is kept while the new one is read, so that two parsed catalogues never share the
+    /// isolate's memory: at 18,000 repositories one parsed catalogue is most of a Worker's (#25). Nothing else runs
+    /// meanwhile, since the parse never awaits, and a refused text has the old one read again as it was.
     pub fn accept(&mut self, text: String, now_ms: f64) -> Result<(), ListError> {
         self.failed(now_ms);
-        self.list = Some(List::parse(text)?);
-        Ok(())
+        let old = self.list.take().map(List::into_text);
+        match List::parse(text) {
+            Ok(list) => {
+                self.list = Some(list);
+                Ok(())
+            }
+            Err(error) => {
+                self.list = old.and_then(|text| List::parse(text).ok());
+                Err(error)
+            }
+        }
     }
 
     /// The fetch ended with nothing to use: keep the list held, and ask again in ten minutes, or, with none held, at
@@ -98,7 +111,10 @@ mod tests {
         let mut cache = held();
         let later = REFRESH_MS + 5.0;
         assert_eq!(cache.plan(later), Plan::RefreshBehind);
+        let before: Vec<String> = cache.list().unwrap().repos().map(|r| format!("{r:?}")).collect();
         assert_eq!(cache.accept("# rising-repos list, format 2\n".to_string(), later).unwrap_err().line, 1);
+        let after: Vec<String> = cache.list().unwrap().repos().map(|r| format!("{r:?}")).collect();
+        assert_eq!(before, after, "the old list is read again as it was");
         assert_eq!(cache.list().map(|list| list.repos().count()), Some(5));
         assert_eq!(cache.plan(later + 1.0), Plan::Use, "a failed refresh is not tried again at once");
         assert_eq!(cache.plan(later + REFRESH_MS), Plan::RefreshBehind);

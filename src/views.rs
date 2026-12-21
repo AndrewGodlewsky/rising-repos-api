@@ -11,6 +11,86 @@ fn escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
+/// The facts a reader may weigh before choosing a repository, on one line (#25).
+impl Page {
+    fn caveats(&mut self, r: &Value) {
+        let c = &r["caveats"];
+        if !c.is_object() {
+            return;
+        }
+        let mut facts = vec![];
+        let pushed = text(&c["pushed_at"]);
+        match text(&c["push_recency"]) {
+            "unknown" | "" => facts.push("Last push unknown".to_string()),
+            recency => facts.push(format!(
+                "{} (last push {} as of {})",
+                match recency {
+                    "active" => "Active",
+                    "quiet" => "Quiet",
+                    _ => "Stale",
+                },
+                self.literal(pushed),
+                self.literal(text(&c["observed_on"]))
+            )),
+        }
+        if c["archived"] == true {
+            facts.push("Archived".into());
+        }
+        let category = text(&c["license_category"]);
+        match c["license"].as_str() {
+            Some(license) => facts.push(format!("Licence {} ({category})", self.literal(license))),
+            None => facts.push("Licence unknown".into()),
+        }
+        if let Some(language) = c["readme_language"].as_str() {
+            facts.push(format!("README in {}", self.literal(language)));
+        }
+        facts.push(match text(&c["board_persistence"]) {
+            "recurring" => format!("Recurring on {} board days", c["board_count"]),
+            "single_appearance" => "One board day".into(),
+            _ => "Established".into(),
+        });
+        self.line("p", &facts.join(" · "));
+    }
+
+    /// The guide's choices as links on one line, each with its count.
+    fn choices(&self, label: &str, list: &Value) -> Option<String> {
+        let links: Vec<_> =
+            items(list).map(|c| format!("{} ({})", self.link(text(&c["name"]), text(&c["url"])), c["count"])).collect();
+        (!links.is_empty()).then(|| format!("{label}: {}", links.join(" · ")))
+    }
+
+    /// Two to four lines that narrow a broad or partial answer, or widen an empty one (#25).
+    fn guide(&mut self, data: &Value) {
+        let g = &data["guide"];
+        if !g.is_object() {
+            return;
+        }
+        let mut lines = vec![];
+        if let Some(line) = self.choices("Narrow by language", &g["languages"]) {
+            lines.push(line);
+        }
+        let mut kinds: Vec<String> = vec![];
+        kinds.extend(self.choices("By kind", &g["kinds"]));
+        kinds.extend(self.choices("By source", &g["sources"]));
+        if !kinds.is_empty() {
+            lines.push(kinds.join(" — "));
+        }
+        if let Some(line) = self.choices("By topic", &g["topics"]) {
+            lines.push(line);
+        }
+        let wider: Vec<_> = items(&g["wider"])
+            .map(|w| self.link(&format!("without {}", text(&w["without"])), text(&w["url"])))
+            .collect();
+        if !wider.is_empty() {
+            lines.push(format!("Widen: {}", wider.join(" · ")));
+        }
+        if !lines.is_empty() {
+            let joint = if self.html { "<br>" } else { "  \n" };
+            self.line("p", &lines.join(joint));
+        }
+    }
+}
+
 fn text(v: &Value) -> &str {
     v.as_str().unwrap_or("")
 }
@@ -69,26 +149,48 @@ impl Page {
         }
         let day = text(&r["last_board_day"]);
         let language = text(&r["language"]);
-        self.line(
-            "p",
-            &format!(
-                "{} · {} stars · Last rank #{} on {} · {}",
-                if language.is_empty() { "Language unknown".into() } else { self.literal(language) },
-                r["stars"],
-                r["last_rank"],
-                self.link(day, text(&r["board_url"])),
-                self.link("GitHub", text(&r["github_url"]))
-            ),
-        );
-        self.line(
-            "p",
-            &format!(
-                "Best rank #{} · first reached on {} · GitHub ID {}",
-                r["best_rank"],
-                self.link(text(&r["first_best_day"]), text(&r["best_board_url"])),
-                r["github_id"]
-            ),
-        );
+        let language = if language.is_empty() { "Language unknown".into() } else { self.literal(language) };
+        let github = self.link("GitHub", text(&r["github_url"]));
+        if r["on_board"] == false {
+            // Never on a board: no rank or board day is shown, so none can be mistaken for one (#25).
+            self.line("p", &format!("{language} · {} stars · Established, never on a board · {github}", r["stars"]));
+            self.line("p", &format!("GitHub ID {}", r["github_id"]));
+        } else {
+            self.line(
+                "p",
+                &format!(
+                    "{language} · {} stars · Last rank #{} on {} · {github}",
+                    r["stars"],
+                    r["last_rank"],
+                    self.link(day, text(&r["board_url"]))
+                ),
+            );
+            self.line(
+                "p",
+                &format!(
+                    "Best rank #{} · first reached on {} · GitHub ID {}",
+                    r["best_rank"],
+                    self.link(text(&r["first_best_day"]), text(&r["best_board_url"])),
+                    r["github_id"]
+                ),
+            );
+        }
+        self.caveats(r);
+        let mut form = vec![];
+        if let Some(kind) = r["kind"].as_str() {
+            form.push(format!("Kind {}", self.literal(kind)));
+        }
+        let platforms: Vec<_> = items(&r["platforms"]).map(|p| self.literal(text(p))).collect();
+        if !platforms.is_empty() {
+            form.push(format!("Platforms {}", platforms.join(", ")));
+        }
+        let replaces: Vec<_> = items(&r["alternatives_to"]).map(|p| self.literal(text(p))).collect();
+        if !replaces.is_empty() {
+            form.push(format!("Alternative to {}", replaces.join(", ")));
+        }
+        if !form.is_empty() {
+            self.line("p", &format!("{} (generated)", form.join(" · ")));
+        }
         if full {
             let mut facts = vec![];
             for (k, label) in [
@@ -112,6 +214,7 @@ impl Page {
             ("generated_headline", "README headline (generated)"),
             ("owner_description", "Owner description"),
             ("generated_summary", "README summary (generated)"),
+            ("generated_how", "How it works (generated)"),
         ] {
             if !text(&r[k]).is_empty() {
                 self.line("p", &format!("{label} — {}", self.literal(text(&r[k]))));
@@ -129,8 +232,15 @@ impl Page {
         if !omitted.is_empty() {
             self.line("p", &format!("Missing terms: {}", omitted.join(", ")));
         }
+        let phrases: Vec<_> = items(&r["search_phrases"]).map(|s| self.literal(text(s))).collect();
+        if !phrases.is_empty() {
+            self.line("p", &format!("Search phrases (generated) — {}", phrases.join("; ")));
+        }
         if full {
             self.line("h2", "Board history");
+            if let Some(note) = r["board_history"].as_str() {
+                self.line("p", note);
+            }
             for day in items(&r["history"]) {
                 self.line("p", &format!("{} · #{}", self.link(text(&day["day"]), text(&day["url"])), day["rank"]));
             }
@@ -183,7 +293,22 @@ pub fn render(path: &str, q: &Query, data: &Value) -> (String, &'static str) {
                 for (_, topic) in q.iter().filter(|(key, _)| key == "topic").skip(1) {
                     p.body += &format!(r#"<label>And topic<input name="topic" value="{}"></label>"#, escape(topic));
                 }
-                for key in ["since", "order", "mode", "band", "license", "age", "best", "appearances"] {
+                for key in [
+                    "since",
+                    "order",
+                    "mode",
+                    "band",
+                    "license",
+                    "age",
+                    "best",
+                    "appearances",
+                    "scope",
+                    "kind",
+                    "platform",
+                    "alternative_to",
+                    "detail",
+                    "view",
+                ] {
                     if !param(q, key).is_empty() {
                         p.body += &format!(r#"<input type="hidden" name="{key}" value="{}">"#, escape(param(q, key)));
                     }
@@ -195,6 +320,7 @@ pub fn render(path: &str, q: &Query, data: &Value) -> (String, &'static str) {
         if data["relaxed"] == true {
             p.line("p", "Partial matches only. No repository matched every term. Each result lists what was missing.");
         }
+        p.guide(data);
         p.line(
             "p",
             &format!(
@@ -221,11 +347,26 @@ pub fn render(path: &str, q: &Query, data: &Value) -> (String, &'static str) {
         } else if path == "discover" {
             p.line("p", "Open a repository name for its board history and README summary, when available. A topic alone does not confirm a feature.");
         }
+        let mut track = "";
         for row in items(&data["results"]) {
+            if let Some(side) = row["track"].as_str().filter(|side| *side != track) {
+                track = side;
+                let about = &data["tracks"][side];
+                let title = if side == "established" { "Established projects" } else { "Rising on the boards" };
+                p.line("h2", &format!("{title} ({})", about["total"]));
+                p.line("p", &p.link(&format!("All {side} matches"), text(&about["url"])));
+            }
             if path == "topics" {
                 p.line("p", &format!("{} · {}", p.link(text(&row["topic"]), text(&row["url"])), row["count"]));
             } else {
                 p.repo(row);
+            }
+        }
+        if data["view"] == "tracks" {
+            for side in ["established", "rising"] {
+                if data["tracks"][side]["total"] == 0 {
+                    p.line("p", &format!("No {side} matches."));
+                }
             }
         }
         for (key, label) in [("previous", "Previous page"), ("next", "Next page")] {

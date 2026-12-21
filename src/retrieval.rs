@@ -11,12 +11,23 @@ use crate::list::{List, Repo};
 use std::cell::OnceCell;
 use std::collections::HashMap;
 
-pub const FIELDS: usize = 5;
-/// The order the issue sets: name, topics, generated headline, generated summary, then the owner's description.
-pub const SOURCE: [&str; FIELDS] = ["name", "topic", "generated headline", "generated summary", "owner description"];
-const WEIGHT: [f32; FIELDS] = [5.0, 3.0, 2.5, 1.5, 1.0];
+pub const FIELDS: usize = 8;
+/// The order #24 and #25 set: name, topics, the products it is an alternative to, generated headline, search phrases,
+/// generated summary, how it works, then the owner's description. Format 3 adds the third, fifth and seventh; an older
+/// catalogue leaves them empty, which scores nothing and changes no other field's weight.
+pub const SOURCE: [&str; FIELDS] = [
+    "name",
+    "topic",
+    "alternatives",
+    "generated headline",
+    "search phrases",
+    "generated summary",
+    "generated how",
+    "owner description",
+];
+const WEIGHT: [f32; FIELDS] = [5.0, 3.0, 2.8, 2.5, 2.0, 1.5, 1.2, 1.0];
 /// Length normalisation per field. A long summary says more words without saying more about each one.
-const B: [f32; FIELDS] = [0.3, 0.3, 0.5, 0.75, 0.75];
+const B: [f32; FIELDS] = [0.3, 0.3, 0.3, 0.5, 0.5, 0.75, 0.75, 0.75];
 const K1: f32 = 1.2;
 /// Counting more than a few occurrences of one term in one field adds no evidence.
 const CAP: u32 = 4;
@@ -235,11 +246,9 @@ pub fn concepts(words: &[String], anchor: Option<&str>, list: &List) -> Vec<Conc
 pub fn fields<'a>(repo: &Repo<'a>) -> Option<[&'a str; FIELDS]> {
     let detail = repo.detail?;
     let (name, description) = repo.haystack.split_once(' ')?;
-    let mut parts = detail.keywords.splitn(3, '\t');
-    let headline = parts.next()?;
-    let topics = parts.next()?;
-    let summary = parts.next()?;
-    Some([name, topics, headline, summary, description])
+    let mut parts = detail.keywords.splitn(6, '\t');
+    let [headline, topics, summary, alternatives, phrases, how] = std::array::from_fn(|_| parts.next().unwrap_or(""));
+    Some([name, topics, alternatives, headline, phrases, summary, how, description])
 }
 
 fn starts_word(text: &str, at: usize) -> bool {

@@ -1,11 +1,11 @@
 //! Counts for each choice in Search, across the whole result before paging (#22).
 use crate::discovery::{param, Query};
-use crate::list::{List, Repo};
+use crate::list::{Detail, List, Repo};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
 // Count UTC calendar days, including leap days. An absent or impossible date gives no age.
-fn ordinal(date: &str) -> Option<u32> {
+pub fn ordinal(date: &str) -> Option<u32> {
     let (year, rest) = date.split_once('-')?;
     let (month, day) = rest.split_once('-')?;
     if year.len() != 4 || month.len() != 2 || day.len() != 2 {
@@ -31,11 +31,70 @@ pub fn age_days(created: &str, board: &str) -> Option<u32> {
     ordinal(board)?.checked_sub(ordinal(day)?)
 }
 
+/// Whole days from the date of `stamp`, a GitHub time such as `2026-11-20T10:00:00Z`, to `day`: 0 when it is that
+/// day or later. Nothing when either is missing or not a date (#25).
+pub fn days_since(stamp: &str, day: &str) -> Option<u32> {
+    let date = stamp.get(..10).filter(|_| stamp.len() == 10 || stamp.as_bytes()[10] == b'T')?;
+    Some(ordinal(day)?.saturating_sub(ordinal(date)?))
+}
+
+/// What a licence lets a reader do, from its SPDX identifier alone (#25). `NOASSERTION`, GitHub's word for a licence
+/// it could not identify, is `other`; no licence at all is `unknown`.
+pub fn license_category(spdx: &str) -> &'static str {
+    const PERMISSIVE: [&str; 21] = [
+        "MIT",
+        "MIT-0",
+        "Apache-2.0",
+        "BSD-2-Clause",
+        "BSD-3-Clause",
+        "BSD-3-Clause-Clear",
+        "0BSD",
+        "ISC",
+        "Unlicense",
+        "Zlib",
+        "BSL-1.0",
+        "CC0-1.0",
+        "WTFPL",
+        "PostgreSQL",
+        "UPL-1.0",
+        "NCSA",
+        "X11",
+        "Python-2.0",
+        "MS-PL",
+        "AFL-3.0",
+        "ECL-2.0",
+    ];
+    const COPYLEFT: [&str; 11] =
+        ["GPL-", "LGPL-", "AGPL-", "MPL-", "EPL-", "EUPL-", "CDDL-", "OSL-", "CC-BY-SA-", "MS-RL", "CECILL-"];
+    match spdx {
+        "" => "unknown",
+        s if PERMISSIVE.iter().any(|p| p.eq_ignore_ascii_case(s)) => "permissive",
+        s if COPYLEFT.iter().any(|p| s.get(..p.len()).is_some_and(|head| head.eq_ignore_ascii_case(p))) => "copyleft",
+        _ => "other",
+    }
+}
+
+/// Whether `text` names `wanted`, which is already lowercased letters and digits: `Google Photos`, `google-photos` and
+/// `googlephotos` are one product (#25).
+pub fn same_name(text: &str, wanted: &str) -> bool {
+    text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).eq(wanted.chars())
+}
+
+/// `text` as `same_name` compares it.
+pub fn squeeze(text: &str) -> String {
+    text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
 pub const AGES: [&str; 4] = ["90d", "1y", "older", "unknown"];
+pub const SCOPES: [&str; 3] = ["all", "rising", "established"];
 pub const BEST: [u32; 3] = [10, 50, 100];
 pub const APPEARANCES: [usize; 3] = [2, 5, 10];
 const WINDOWS: [usize; 3] = [7, 30, 90];
-const KEYS: [&str; 7] = ["lang", "since", "band", "license", "age", "best", "appearances"];
+const KEYS: [&str; 10] =
+    ["lang", "since", "band", "license", "age", "best", "appearances", "scope", "kind", "platform"];
+/// Counted only from a catalogue that can hold them: format 2 for the first two, format 3 for the rest.
+const DATED: [&str; 2] = ["band", "age"];
+const ENRICHED: [&str; 3] = ["scope", "kind", "platform"];
 
 // Each replacement can have a different closest text match. A full match in one language must
 // not hide a partial match that would be the best available in another language.
@@ -56,6 +115,10 @@ impl Tally {
     }
 }
 
+fn counted(dated: bool, enriched: bool, name: &str) -> bool {
+    (dated || !DATED.contains(&name)) && (enriched || !ENRICHED.contains(&name))
+}
+
 pub struct Filters<'a> {
     lang: &'a str,
     since: Option<&'a str>,
@@ -64,14 +127,20 @@ pub struct Filters<'a> {
     age: &'a str,
     best: Option<u32>,
     appearances: Option<usize>,
+    scope: &'a str,
+    kind: &'a str,
+    /// The platform asked for, as `same_name` compares it.
+    platform: String,
     windows: [Option<&'a str>; 3],
     dated: bool,
+    enriched: bool,
     counts: [BTreeMap<&'a str, Tally>; KEYS.len()],
     pub counting: bool,
 }
 
 pub struct Choices<'a> {
     repo: Repo<'a>,
+    detail: &'a Detail,
     band: &'a str,
     license: &'a str,
     age: &'static str,
@@ -92,8 +161,12 @@ impl<'a> Filters<'a> {
             age: param(query, "age"),
             best: param(query, "best").parse().ok(),
             appearances: param(query, "appearances").parse().ok(),
+            scope: param(query, "scope"),
+            kind: param(query, "kind"),
+            platform: squeeze(param(query, "platform")),
             windows: WINDOWS.map(|n| list.oldest_of_newest_days(n)),
             dated: list.dated,
+            enriched: list.enriched,
             counts: Default::default(),
             counting,
         })
@@ -118,6 +191,13 @@ impl<'a> Filters<'a> {
             ("age", self.age.is_empty() || self.dated && self.age == age),
             ("best", self.best.is_none_or(|n| repo.best_rank <= n)),
             ("appearances", self.appearances.is_none_or(|n| repo.appearances >= n)),
+            // Board filters above never admit an established repository: it has no board day, rank or appearance.
+            (
+                "scope",
+                matches!((self.scope, repo.on_board), ("" | "all", _) | ("rising", true) | ("established", false)),
+            ),
+            ("kind", self.kind.is_empty() || detail.kind == Some(self.kind)),
+            ("platform", self.platform.is_empty() || detail.platforms.iter().any(|p| same_name(p, &self.platform))),
         ];
         let mut failed = None;
         for (name, matches) in constraints {
@@ -125,14 +205,15 @@ impl<'a> Filters<'a> {
                 return None;
             }
         }
-        Some(Choices { repo, band, license, age, failed })
+        Some(Choices { repo, detail, band, license, age, failed })
     }
 
     /// Count the choices this row would satisfy. Only a row satisfying every current constraint is a hit.
     pub fn retain(&mut self, row: Choices<'a>, missed: usize) -> bool {
         if self.counting {
+            let (dated, enriched) = (self.dated, self.enriched);
             for (name, choices) in KEYS.into_iter().zip(&mut self.counts) {
-                if row.failed.is_some_and(|wrong| wrong != name) || (!self.dated && matches!(name, "band" | "age")) {
+                if row.failed.is_some_and(|wrong| wrong != name) || !counted(dated, enriched, name) {
                     continue;
                 }
                 let mut add = |key| choices.entry(key).or_default().add(missed);
@@ -142,6 +223,13 @@ impl<'a> Filters<'a> {
                     "license" => add(row.license),
                     "band" => add(row.band),
                     "age" => add(row.age),
+                    "scope" => add(if row.repo.on_board { "rising" } else { "established" }),
+                    "kind" => add(row.detail.kind.unwrap_or("unknown")),
+                    "platform" => {
+                        for platform in &row.detail.platforms {
+                            add(platform);
+                        }
+                    }
                     "since" => {
                         for (key, day) in ["7", "30", "90"].into_iter().zip(self.windows) {
                             if day.is_none_or(|d| row.repo.last_board_day >= d) {
@@ -172,8 +260,8 @@ impl<'a> Filters<'a> {
 
     pub fn totals(self) -> Value {
         let mut answer = json!({});
-        for (name, counts) in KEYS.into_iter().zip(self.counts) {
-            if !self.dated && matches!(name, "band" | "age") {
+        for (name, counts) in KEYS.into_iter().zip(&self.counts) {
+            if !counted(self.dated, self.enriched, name) {
                 continue;
             }
             answer[name] = json!({"":0});
