@@ -14,6 +14,7 @@ mod render;
 mod retrieval;
 mod route;
 mod search;
+mod shards;
 mod telemetry;
 mod views;
 
@@ -26,10 +27,11 @@ use crate::cache::{Cache, Plan};
 use crate::card::SVG;
 use crate::render::MARKDOWN;
 use crate::route::Route;
+use crate::shards::{Fetched, CATALOGUE_URL};
 
-/// The site's list of every repository ever on a board (rising-repos-site#177).
+/// The site's list of every repository ever on a board (rising-repos-site#177). The catalogue's addresses are in
+/// `shards`, which reads it in parts when the site publishes a manifest (#34).
 const LIST_URL: &str = "https://risingrepos.com/repos.tsv";
-const CATALOGUE_URL: &str = "https://risingrepos.com/catalogue.tsv";
 
 /// The search's own address, which a page's next address is made from.
 const SEARCH_URL: &str = "https://risingrepos.com/api/search";
@@ -196,13 +198,23 @@ fn now_ms() -> f64 {
     Date::now().as_millis() as f64
 }
 
-/// Ask the site for the list, and keep it if it can be read. A failure keeps the list held, and is logged.
+/// Ask the site for the list, and keep it if it can be read. A failure keeps the list held, and is logged. The
+/// catalogue is asked for through its manifest first, and read in the parts it names (#34).
 async fn refresh(began: f64, store: Store, source: &'static str) {
-    let fetched = fetch_list(source).await;
+    let fetched = if source == CATALOGUE_URL {
+        shards::fetch(get).await
+    } else {
+        get(source.to_string()).await.and_then(|text| text.map(Fetched::Whole).ok_or_else(|| "it answered 404".into()))
+    };
     store.with(|cache| {
         let mut cache = cache.borrow_mut();
         match fetched {
-            Ok(text) => {
+            Ok(Fetched::Parts(parts)) => {
+                if let Err(error) = cache.accept_parts(parts, began) {
+                    console_error!("the catalogue's parts were not used: {error}");
+                }
+            }
+            Ok(Fetched::Whole(text)) => {
                 if (source == CATALOGUE_URL) != text.starts_with("# rising-repos catalogue,") {
                     cache.failed(began);
                     console_error!("unexpected list from {source}");
@@ -218,16 +230,19 @@ async fn refresh(began: f64, store: Store, source: &'static str) {
     });
 }
 
-/// The list's text. Its bytes are taken as they came and checked as UTF-8, which costs less CPU than having the
-/// runtime turn the text into a string first.
-async fn fetch_list(source: &str) -> std::result::Result<String, String> {
+/// The text at `source`, or nothing when the site answers 404, which says that a catalogue's manifest is not published
+/// (#34). Its bytes are taken as they came and checked as UTF-8, which costs less CPU than having the runtime turn the
+/// text into a string first.
+async fn get(source: String) -> std::result::Result<Option<String>, String> {
     let mut response =
         Fetch::Url(source.parse().map_err(|error| format!("{error}"))?).send().await.map_err(|error| error.to_string())?;
-    if response.status_code() != 200 {
-        return Err(format!("it answered {}", response.status_code()));
+    match response.status_code() {
+        200 => {}
+        404 => return Ok(None),
+        other => return Err(format!("it answered {other}")),
     }
     let bytes = response.bytes().await.map_err(|error| error.to_string())?;
-    String::from_utf8(bytes).map_err(|error| error.to_string())
+    String::from_utf8(bytes).map(Some).map_err(|error| error.to_string())
 }
 
 /// The answer of a card's link: a redirect to `to`, which a browser keeps as long as a card when `kept`, and not at

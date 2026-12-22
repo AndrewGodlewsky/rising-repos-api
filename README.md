@@ -44,7 +44,9 @@ there is one.
 The [service index](https://risingrepos.com/api/) links to examples and the
 [OpenAPI description](https://risingrepos.com/api/openapi.json). The original
 search and README cards still read the small list. A separate cache reads
-`/catalogue.tsv` from the same site on demand. Both refresh after ten minutes.
+the catalogue from the same site on demand, in the parts that
+`/catalogue/index.json` names or, while that answers 404, as `/catalogue.tsv`
+(#34). Both refresh after ten minutes.
 The catalogue adds GitHub IDs, board facts, generated README text and topic
 paths (rising-repos-site#505 to #510). A numeric profile link survives a rename.
 The first unfiltered page of `/api/topics` also lists the distinct subjects
@@ -244,6 +246,37 @@ column keeps its format 2 rules: `stars` and `github_id` are numbers and
 in format 2. Any value outside these rules refuses the whole catalogue, as
 for formats 1 and 2: the Worker keeps the catalogue it already holds, or
 answers 503 if it holds none. Row order does not matter.
+
+### The catalogue in parts
+
+Cloudflare Pages refuses a file over 25 MiB, so the site may publish the
+catalogue as several files (#34). On every fetch and refresh the Worker asks
+for `https://risingrepos.com/catalogue/index.json` first:
+
+```json
+{"format": 3, "parts": ["/catalogue/part-01.tsv", "/catalogue/part-02.tsv"]}
+```
+
+- `format` is the JSON integer `3`. `3.0`, `"3"` and other numbers are
+  refused.
+- `parts` is a JSON array of 1 to 20 strings, each named once. Each is a
+  path `/catalogue/<name>.tsv` on the same site, where `<name>` is 1 to 64
+  ASCII letters, digits, `-` or `_`. A path with a scheme, a host, `..`,
+  another folder, a `%` escape, a query or a fragment is refused.
+- Other keys are ignored. The manifest may be at most 16 KiB.
+
+The Worker fetches every part at once, and reads them in the manifest's order
+as one catalogue. Each part is a whole format 3 catalogue: the same two
+header lines as above, then its rows. A part may hold no rows. A GitHub ID
+may appear in at most one row across all parts, so an established
+repository's age is counted from the newest board day in any part.
+
+If `/catalogue/index.json` answers 404, the Worker reads `/catalogue.tsv`
+exactly as before. Any other failure refuses the whole refresh: the Worker
+keeps the catalogue it holds, or answers 503 if it holds none, and does not
+fall back to `/catalogue.tsv`. Such failures include another status, a
+manifest outside these rules, a part that fails or answers 404, a malformed
+row and a repeated GitHub ID. The log names the part and the line within it.
 
 ### Established repositories and rising ones
 
