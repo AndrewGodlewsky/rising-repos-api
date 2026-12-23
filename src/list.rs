@@ -18,7 +18,7 @@ pub const FIELDS: [&str; 7] = ["full_name", "language", "stars", "last_board_day
 const CATALOGUE: &str = "# rising-repos catalogue, format 1";
 const CATALOGUE_V2: &str = "# rising-repos catalogue, format 2";
 /// Format 3 adds established repositories that were never on a board, and fields describing what each one is (#25).
-const CATALOGUE_V3: &str = "# rising-repos catalogue, format 3";
+pub const CATALOGUE_V3: &str = "# rising-repos catalogue, format 3";
 const EXTRA: &str = "github_id\theadline\ttopics\tlicense\tpushed_at\tgained_1_day\trecent_forks\twhat_it_is";
 const DATED: &str = "created_at\tstar_band";
 /// The columns format 3 appends after format 2's, in order.
@@ -237,23 +237,56 @@ impl<'a> History<'a> {
     }
 }
 
-/// What is wrong with the list, and on which line, counted from 1.
+/// What is wrong with the list, and on which line, counted from 1. When the catalogue came in parts, the line is
+/// counted in the part named, counted from 1 in the manifest's order (#34).
 #[derive(Debug, PartialEq)]
 pub struct ListError {
+    pub part: Option<usize>,
     pub line: usize,
     pub what: String,
 }
 
 impl fmt::Display for ListError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(part) = self.part {
+            write!(f, "part {part}, ")?;
+        }
         write!(f, "line {}: {}", self.line, self.what)
     }
+}
+
+/// The second line of a list in `format`, 0 for the board list and 1 to 3 for the catalogue.
+pub fn header(format: u8) -> String {
+    let mut header = FIELDS.join("\t");
+    if format >= 1 {
+        header.push('\t');
+        header.push_str(EXTRA);
+    }
+    if format >= 2 {
+        header.push('\t');
+        header.push_str(DATED);
+    }
+    if format == 3 {
+        header.push('\t');
+        header.push_str(&ENRICHED.join("\t"));
+    }
+    header
 }
 
 impl List {
     /// The list in `text`. A list in another format, or with a line this service cannot read, is refused whole, so
     /// that the caller keeps the list it held. A line may end in a carriage return, which is not read as part of it.
     pub fn parse(text: String) -> Result<List, ListError> {
+        List::read(text, false)
+    }
+
+    /// The list in `text`, as `parse` reads it, also refusing a GitHub id that a row before it has. A catalogue joined
+    /// from parts is read so, since no one part can see that another holds the same repository (#34).
+    pub fn parse_unique(text: String) -> Result<List, ListError> {
+        List::read(text, true)
+    }
+
+    fn read(text: String, unique: bool) -> Result<List, ListError> {
         let mut lines = Vec::new();
         let mut offset = 0;
         for line in text.strip_suffix('\n').unwrap_or(&text).split('\n') {
@@ -261,7 +294,7 @@ impl List {
             lines.push(offset..offset + length);
             offset += line.len() + 1;
         }
-        let refuse = |line: usize, what: String| ListError { line, what };
+        let refuse = |line: usize, what: String| ListError { part: None, line, what };
         let (catalogue, format) = match lines.first().map(|range| &text[range.clone()]) {
             Some(FORMAT_LINE) => (false, 0),
             Some(CATALOGUE) => (true, 1),
@@ -270,25 +303,13 @@ impl List {
             Some("") | None => return Err(refuse(1, "the list is empty".into())),
             Some(other) => return Err(refuse(1, format!("the list says {other:?}, and this service reads {FORMAT_LINE:?}"))),
         };
-        let mut header = FIELDS.join("\t");
-        if catalogue {
-            header.push('\t');
-            header.push_str(EXTRA);
-            if format >= 2 {
-                header.push('\t');
-                header.push_str(DATED);
-            }
-            if format == 3 {
-                header.push('\t');
-                header.push_str(&ENRICHED.join("\t"));
-            }
-        }
-        if lines.get(1).map(|range| &text[range.clone()]) != Some(&header) {
+        if lines.get(1).map(|range| &text[range.clone()]) != Some(&header(format)) {
             return Err(refuse(2, "unexpected field names".into()));
         }
         let mut lower = String::with_capacity(text.len() / if catalogue { 4 } else { 2 });
         let mut rows = Vec::with_capacity(lines.len());
         let mut days = Vec::new();
+        let mut ids = std::collections::HashSet::new();
         for (index, line) in lines.iter().enumerate().skip(2) {
             let mut base = line.clone();
             if catalogue {
@@ -301,6 +322,11 @@ impl List {
             } else {
                 None
             };
+            if let Some(id) = detail.as_ref().map(|d| d.id).filter(|_| unique) {
+                if !ids.insert(id) {
+                    return Err(refuse(index + 1, format!("GitHub id {id} is on an earlier line")));
+                }
+            }
             let established = detail.as_ref().is_some_and(|d| d.established);
             let mut parsed =
                 row(&text, base, established, &mut lower, &mut days).map_err(|what| refuse(index + 1, what))?;

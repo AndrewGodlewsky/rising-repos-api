@@ -1414,12 +1414,13 @@ mod heap {
 }
 
 /// The published catalogue in `RR_CATALOGUE`, in format 1, 2 or 3, made into format 3 and filled to `RR_ROWS`
-/// repositories (18,000 by default) with established ones, which copy board rows' text under new names with no board
+/// repositories (`rows` by default) with established ones, which copy its rows' text under new names with no board
 /// fields. Each row gets a kind, platforms, alternatives, search phrases and a how sentence, so every field the index
-/// reads is as full as the site's enrichment is planned to make it (#25).
-fn format_3_at_scale() -> String {
+/// reads is as full as the site's enrichment is planned to make it (#25). An established row of the published
+/// catalogue stays established.
+fn format_3_at_scale(rows: usize) -> String {
     let source = std::fs::read_to_string(std::env::var("RR_CATALOGUE").expect("RR_CATALOGUE")).unwrap();
-    let rows: usize = std::env::var("RR_ROWS").ok().and_then(|n| n.parse().ok()).unwrap_or(18_000);
+    let rows: usize = std::env::var("RR_ROWS").ok().and_then(|n| n.parse().ok()).unwrap_or(rows);
     let mut lines = source.lines();
     let format = lines.next().unwrap();
     lines.next();
@@ -1475,21 +1476,23 @@ fn format_3_at_scale() -> String {
             kind
         );
         let how = f[14].split(". ").next().unwrap_or("");
+        let never_on_a_board = established.is_some() || f[3].is_empty();
         let (name, stars, board, id) = match established {
             Some(e) => (
                 format!("est{e}/{}", f[0].split('/').nth(1).unwrap_or("x")),
                 (10_000 + e * 13).to_string(),
                 ["", "", ""],
-                format!("{}", 900_000_000 + e),
+                // Past any id GitHub has given, so that no copy shares an id with a published row.
+                format!("{}", 4_000_000_000_u64 + e as u64),
             ),
             None => (f[0].to_string(), f[2].to_string(), [f[3], f[4], f[5]], f[7].to_string()),
         };
-        let (gained, forks) = if established.is_some() { ("", "") } else { (f[12], f[13]) };
+        let (gained, forks) = if never_on_a_board { ("", "") } else { (f[12], f[13]) };
         text.push_str(&format!(
             "{name}\t{}\t{stars}\t{}\t{}\t{}\t{}\t{id}\t{}\t{}\t{}\t{}\t{gained}\t{forks}\t{}\t2021-06-01T00:00:00Z\t{}\t{}\t{}\t{}\t{kind}\t{}\t{alternatives}\t{phrases}\t{how}\n",
             f[1], board[0], board[1], board[2], f[6], f[8], f[9], f[10], f[11], f[14],
-            if established.is_some() { "10k+" } else { "1k–5k" },
-            if established.is_some() { "established" } else { "board" },
+            if never_on_a_board { "10k+" } else { "1k–5k" },
+            if never_on_a_board { "established" } else { "board" },
             ["0", "1", ""][n % 3], ["English", "Chinese", ""][n % 3], platforms[n % platforms.len()],
         ));
     };
@@ -1504,13 +1507,15 @@ fn format_3_at_scale() -> String {
         base.len().min(rows),
         text.len() as f64 / 1e6
     );
+    // As exact as the bytes a fetch gives, so that the heap counts the text and not the room it grew into.
+    text.shrink_to_fit();
     text
 }
 
 #[test]
 #[ignore = "supply a published catalogue to measure format 3 at 18,000 repositories"]
 fn format_3_benchmark() {
-    let text = format_3_at_scale();
+    let text = format_3_at_scale(18_000);
     let (before, _) = heap::mb();
     let began = std::time::Instant::now();
     let list = List::parse(text).unwrap();
@@ -1557,7 +1562,54 @@ fn format_3_benchmark() {
         began.elapsed(),
         list.index().bytes() / 1024
     );
-    let asks: Vec<Vec<(String, String)>> = [
+    let asks = benchmark_asks();
+    let mut slowest = std::time::Duration::ZERO;
+    for ask in &asks {
+        let began = std::time::Instant::now();
+        let answer = discover(&list, ask);
+        let (body, _) = views::render("discover", ask, &answer);
+        let spent = began.elapsed();
+        slowest = slowest.max(spent);
+        let (_, peak) = heap::mb();
+        println!(
+            "{ask:?} [{spent:?}, peak heap {peak:.1} MB, {} KB answer] total={} relaxed={} guide={}",
+            body.len() / 1024,
+            answer["total"],
+            answer["relaxed"],
+            answer["guide"]["reason"]
+        );
+    }
+    println!("slowest query: {slowest:?}");
+    // Once the index and the spelling vocabulary exist, as for every later search in the isolate.
+    println!("slowest warm query: {:?}", slowest_of(&list, &asks));
+    let began = std::time::Instant::now();
+    let _ = profile(&list, "4000000001");
+    println!("profile of an established repository: {:?}", began.elapsed());
+    // A refresh: the list held, with its index, and the next catalogue's text just fetched. First as it was before
+    // #25, with both catalogues parsed at once, then as `Cache::accept` does it now.
+    let (fetched, before) = (list.text().to_string(), heap::mb().0);
+    let both = List::parse(fetched);
+    let (_, peak) = heap::mb();
+    println!("refresh with both parsed: peak {peak:.1} MB from {before:.1} MB");
+    drop(both);
+    let text = list.into_text();
+    let fetched = text.clone();
+    let mut cache = crate::cache::Cache::default();
+    cache.accept(text, 0.0).unwrap();
+    cache.list().unwrap().index();
+    let (held, _) = heap::mb();
+    let began = std::time::Instant::now();
+    cache.accept(fetched, 1.0).unwrap();
+    let (after, peak) = heap::mb();
+    println!(
+        "refresh: {:?}; heap {held:.1} MB with the old list and the new text, peak {peak:.1} MB, then {after:.1} MB",
+        began.elapsed()
+    );
+}
+
+/// The searches the benchmarks time: intent searches, misses, and every discovery choice with a cost of its own.
+fn benchmark_asks() -> Vec<Vec<(String, String)>> {
+    [
         "improving Windows performance",
         "self-hosted photo library",
         "zzzznonexistentxyz",
@@ -1581,54 +1633,89 @@ fn format_3_benchmark() {
         query(&[("order", "best"), ("scope", "all")]),
         query(&[("q", "monitoring"), ("mode", "literal")]),
     ])
-    .collect();
+    .collect()
+}
+
+/// The slowest of `asks` answered and rendered from `list`.
+fn slowest_of(list: &List, asks: &[Vec<(String, String)>]) -> std::time::Duration {
     let mut slowest = std::time::Duration::ZERO;
-    for ask in &asks {
+    for ask in asks {
         let began = std::time::Instant::now();
-        let answer = discover(&list, ask);
-        let (body, _) = views::render("discover", ask, &answer);
-        let spent = began.elapsed();
-        slowest = slowest.max(spent);
-        let (_, peak) = heap::mb();
-        println!(
-            "{ask:?} [{spent:?}, peak heap {peak:.1} MB, {} KB answer] total={} relaxed={} guide={}",
-            body.len() / 1024,
-            answer["total"],
-            answer["relaxed"],
-            answer["guide"]["reason"]
-        );
-    }
-    println!("slowest query: {slowest:?}");
-    // Once the index and the spelling vocabulary exist, as for every later search in the isolate.
-    let mut warm = std::time::Duration::ZERO;
-    for ask in &asks {
-        let began = std::time::Instant::now();
-        let answer = discover(&list, ask);
+        let answer = discover(list, ask);
         let _ = views::render("discover", ask, &answer);
-        warm = warm.max(began.elapsed());
+        slowest = slowest.max(began.elapsed());
     }
-    println!("slowest warm query: {warm:?}");
-    let began = std::time::Instant::now();
-    let _ = profile(&list, "900000001");
-    println!("profile of an established repository: {:?}", began.elapsed());
-    // A refresh: the list held, with its index, and the next catalogue's text just fetched. First as it was before
-    // #25, with both catalogues parsed at once, then as `Cache::accept` does it now.
-    let (fetched, before) = (list.text().to_string(), heap::mb().0);
-    let both = List::parse(fetched);
-    let (_, peak) = heap::mb();
-    println!("refresh with both parsed: peak {peak:.1} MB from {before:.1} MB");
-    drop(both);
-    let text = list.into_text();
-    let fetched = text.clone();
-    let mut cache = crate::cache::Cache::default();
-    cache.accept(text, 0.0).unwrap();
-    cache.list().unwrap().index();
-    let (held, _) = heap::mb();
-    let began = std::time::Instant::now();
-    cache.accept(fetched, 1.0).unwrap();
+    slowest
+}
+
+/// The rows of `text`, a format 3 catalogue, cut into `count` parts of as near the same number of rows as can be,
+/// each a whole catalogue with both header lines, as a manifest names them (#34).
+fn cut(text: &str, count: usize) -> Vec<String> {
+    let mut lines = text.lines();
+    let head = format!("{}\n{}\n", lines.next().unwrap(), lines.next().unwrap());
+    let rows: Vec<&str> = lines.collect();
+    rows.chunks(rows.len().div_ceil(count))
+        .map(|chunk| {
+            let mut part = chunk.iter().fold(head.clone(), |part, row| part + row + "\n");
+            part.shrink_to_fit();
+            part
+        })
+        .collect()
+}
+
+#[test]
+#[ignore = "supply a published catalogue to measure the catalogue in parts at 25,000 repositories"]
+fn sharded_benchmark() {
+    use crate::cache::Cache;
+    use std::time::Instant;
+    let count: usize = std::env::var("RR_PARTS").ok().and_then(|n| n.parse().ok()).unwrap_or(4);
+    let next = || cut(&format_3_at_scale(25_000), count);
+    let parts = next();
+    let sizes: Vec<String> = parts.iter().map(|part| format!("{:.2}", part.len() as f64 / 1e6)).collect();
+    println!("{count} parts of {} MB", sizes.join(", "));
+    // A cold isolate: the parts fetched, and nothing else held.
+    let (fetched, _) = heap::mb();
+    let mut cache = Cache::default();
+    let began = Instant::now();
+    cache.accept_parts(parts, 0.0).unwrap();
+    let (held, peak) = heap::mb();
+    println!(
+        "cold read: {:?}; heap {fetched:.1} MB of parts fetched, peak {peak:.1} MB, then {held:.1} MB held",
+        began.elapsed()
+    );
+    let list = cache.list().unwrap();
+    println!("{} repositories, {} established", list.len(), list.repos().filter(|r| !r.on_board).count());
+    let began = Instant::now();
+    list.index();
+    let (held, peak) = heap::mb();
+    println!("index: {:?}; heap {held:.1} MB (peak {peak:.1} MB)", began.elapsed());
+    let asks = benchmark_asks();
+    let cold = slowest_of(list, &asks);
+    let warm = slowest_of(list, &asks);
+    let (held, peak) = heap::mb();
+    println!("slowest query {cold:?}, warm {warm:?}; heap {held:.1} MB (peak {peak:.1} MB)");
+    // A refresh: the old list and its index held while the next parts arrive, then read as `Cache::accept_parts` does.
+    let parts = next();
+    let (with_next, _) = heap::mb();
+    let began = Instant::now();
+    cache.accept_parts(parts, 1.0).unwrap();
     let (after, peak) = heap::mb();
     println!(
-        "refresh: {:?}; heap {held:.1} MB with the old list and the new text, peak {peak:.1} MB, then {after:.1} MB",
+        "refresh: {:?}; heap {with_next:.1} MB with the old list, its index and the next parts, peak {peak:.1} MB, \
+         then {after:.1} MB",
         began.elapsed()
+    );
+    let began = Instant::now();
+    cache.list().unwrap().index();
+    let (held, peak) = heap::mb();
+    println!("first search after it: index {:?}; heap {held:.1} MB (peak {peak:.1} MB)", began.elapsed());
+    // The same refresh from one file, as `/catalogue.tsv` is read today.
+    let whole = format_3_at_scale(25_000);
+    let (with_next, _) = heap::mb();
+    cache.accept(whole, 2.0).unwrap();
+    let (after, peak) = heap::mb();
+    println!(
+        "one file instead: heap {with_next:.1} MB with the old list and the next text, peak {peak:.1} MB, then \
+         {after:.1} MB"
     );
 }

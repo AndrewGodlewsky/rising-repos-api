@@ -64,9 +64,21 @@ impl Cache {
     /// isolate's memory: at 18,000 repositories one parsed catalogue is most of a Worker's (#25). Nothing else runs
     /// meanwhile, since the parse never awaits, and a refused text has the old one read again as it was.
     pub fn accept(&mut self, text: String, now_ms: f64) -> Result<(), ListError> {
+        self.replace(now_ms, || List::parse(text))
+    }
+
+    /// Take the parts a manifest named as the catalogue, read as one (#34), as `accept` takes one text: a part that
+    /// cannot be read, or a repository in two, leaves the list held as it was.
+    pub fn accept_parts(&mut self, parts: Vec<String>, now_ms: f64) -> Result<(), ListError> {
+        self.replace(now_ms, || crate::shards::read(parts))
+    }
+
+    /// The old list is given up for its text before `read` runs, so that the parts are joined and read beside the old
+    /// text alone.
+    fn replace(&mut self, now_ms: f64, read: impl FnOnce() -> Result<List, ListError>) -> Result<(), ListError> {
         self.failed(now_ms);
         let old = self.list.take().map(List::into_text);
-        match List::parse(text) {
+        match read() {
             Ok(list) => {
                 self.list = Some(list);
                 Ok(())
@@ -121,6 +133,28 @@ mod tests {
         cache.failed(later + REFRESH_MS);
         assert_eq!(cache.list().map(|list| list.repos().count()), Some(5));
         assert_eq!(cache.plan(later + REFRESH_MS + 1.0), Plan::Use);
+    }
+
+    #[test]
+    fn parts_replace_the_catalogue_and_a_bad_part_keeps_the_one_held() {
+        use crate::shards::tests::{board, part};
+        let mut cache = Cache::default();
+        assert_eq!(cache.plan(0.0), Plan::Fetch);
+        let good = vec![part(&[board("a/one", 1, "2026-11-26", 1)]), part(&[board("b/two", 2, "2026-11-26", 2)])];
+        let bad = vec![part(&[board("a/one", 1, "2026-11-26", 1)]), part(&[board("a/again", 1, "2026-11-26", 2)])];
+        assert!(cache.accept_parts(bad.clone(), 0.0).is_err());
+        assert!(cache.list().is_none(), "nothing held, so the next request answers 503 and tries again");
+        assert_eq!(cache.plan(1.0), Plan::Fetch);
+        cache.accept_parts(good, 1.0).unwrap();
+        let names = |cache: &Cache| cache.list().unwrap().repos().map(|r| r.full_name.to_string()).collect::<Vec<_>>();
+        assert_eq!(names(&cache), ["a/one", "b/two"]);
+        assert_eq!(cache.plan(REFRESH_MS + 1.0), Plan::RefreshBehind);
+        assert_eq!(cache.accept_parts(bad, REFRESH_MS + 1.0).unwrap_err().part, Some(2));
+        assert_eq!(names(&cache), ["a/one", "b/two"], "the catalogue held is kept");
+        assert_eq!(cache.plan(REFRESH_MS + 2.0), Plan::Use);
+        // A catalogue in parts replaces one read whole, and the other way round.
+        cache.accept(part(&[board("z/whole", 9, "2026-11-26", 1)]), 2.0 * REFRESH_MS).unwrap();
+        assert_eq!(names(&cache), ["z/whole"]);
     }
 
     #[test]
