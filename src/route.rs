@@ -1,6 +1,6 @@
 //! Which address a request asks for, and what its query says.
 
-use crate::card::Style;
+use crate::card::{Style, Theme};
 
 /// The most characters of `q` that a search reads (rising-repos-site#173).
 pub const QUERY_LIMIT: usize = 100;
@@ -30,7 +30,7 @@ pub enum Route {
     Search(SearchQuery),
     Repo { owner: String, name: String, json: bool },
     /// A repository's README card (rising-repos-site#333).
-    Badge { owner: String, name: String, style: Style, show_rank: bool },
+    Badge { owner: String, name: String, style: Style, theme: Theme, show_rank: bool },
     /// The link under a README's card, to the board day of the repository's best rank (rising-repos-site#333).
     Go { owner: String, name: String },
     NotFound,
@@ -63,7 +63,10 @@ pub fn route(path: &str, query: &[(String, String)]) -> Route {
             Some("plain") => Style::Plain,
             _ => Style::Summit,
         };
-        return Route::Badge { owner, name, style, show_rank: value("rank") != Some("hide") };
+        // Any other theme, or none, is the light card, which every README pasted before there was a dark one names
+        // (rising-repos-site#502).
+        let theme = if value("theme") == Some("dark") { Theme::Dark } else { Theme::Light };
+        return Route::Badge { owner, name, style, theme, show_rank: value("rank") != Some("hide") };
     }
     if let Some((owner, name)) = path.strip_prefix("/api/go/").and_then(owner_and_name) {
         return Route::Go { owner, name };
@@ -207,7 +210,13 @@ mod tests {
     fn badge_and_go_paths_give_owner_and_name() {
         assert_eq!(
             route("/api/badge/pallets/flask", &[]),
-            Route::Badge { owner: "pallets".into(), name: "flask".into(), style: Style::Summit, show_rank: true }
+            Route::Badge {
+                owner: "pallets".into(),
+                name: "flask".into(),
+                style: Style::Summit,
+                theme: Theme::Light,
+                show_rank: true
+            }
         );
         assert_eq!(route("/api/go/vercel/next.js", &[]), Route::Go { owner: "vercel".into(), name: "next.js".into() });
     }
@@ -216,7 +225,13 @@ mod tests {
     fn only_the_badge_reads_the_style_and_rank_choices() {
         let badge = |query: &[(&str, &str)]| route("/api/badge/a/b", &pairs(query));
         let options = [("style", "switchback"), ("rank", "hide")];
-        let expected = |style, show_rank| Route::Badge { owner: "a".into(), name: "b".into(), style, show_rank };
+        let expected = |style, show_rank| Route::Badge {
+            owner: "a".into(),
+            name: "b".into(),
+            style,
+            theme: Theme::Light,
+            show_rank,
+        };
         assert_eq!(badge(&options), expected(Style::Switchback, false));
         assert_eq!(badge(&[("style", "plain")]), expected(Style::Plain, true));
         assert_eq!(badge(&[("rank", "hide")]), expected(Style::Summit, false));
@@ -224,6 +239,25 @@ mod tests {
         assert_eq!(badge(&[]), badge(&[("style", "<script>"), ("rank", "no")]));
         assert_eq!(badge(&options), badge(&[("style", "switchback"), ("style", "plain"), ("rank", "hide"), ("rank", "show")]));
         assert_eq!(route("/api/go/a/b", &pairs(&options)), route("/api/go/a/b", &[]));
+    }
+
+    #[test]
+    fn only_theme_dark_asks_for_the_dark_card_beside_any_style_and_rank() {
+        let theme = |query: &[(&str, &str)]| match route("/api/badge/a/b", &pairs(query)) {
+            Route::Badge { theme, .. } => theme,
+            other => panic!("expected a badge, got {other:?}"),
+        };
+        for style in ["summit", "switchback", "plain"] {
+            for rank in ["show", "hide"] {
+                assert_eq!(theme(&[("style", style), ("rank", rank), ("theme", "dark")]), Theme::Dark, "{style} {rank}");
+                assert_eq!(theme(&[("style", style), ("rank", rank)]), Theme::Light, "{style} {rank}");
+            }
+        }
+        for unknown in ["", "light", "Dark", "auto", "<script>"] {
+            assert_eq!(theme(&[("theme", unknown)]), Theme::Light, "{unknown:?}");
+        }
+        assert_eq!(theme(&[("theme", "light"), ("theme", "dark")]), Theme::Light, "the first value counts");
+        assert_eq!(route("/api/go/a/b", &pairs(&[("theme", "dark")])), route("/api/go/a/b", &[]));
     }
 
     #[test]

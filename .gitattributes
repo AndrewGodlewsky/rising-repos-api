@@ -1,3 +1,7 @@
 # The test fixtures stay byte for byte as written: git never changes their line endings, on any machine, so
 # a test that adds carriage returns to one starts from none.
 tests/fixtures/** -text
+
+# A landscape is compiled into the card as its bytes stand, so a machine that writes CRLF would draw other bytes
+# than the service does (rising-repos-site#502).
+src/*.svg text eol=lf
