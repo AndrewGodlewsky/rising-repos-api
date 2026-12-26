@@ -14,6 +14,9 @@ pub const WORD_LIMIT: usize = 8;
 pub struct SearchQuery {
     /// The words of `q`, lowercased. A piece with no letter or digit in it is not a word.
     pub words: Vec<String>,
+    /// The words of `q` past the first `WORD_LIMIT`, which the search does not read, so that the answer can say so
+    /// rather than leave them out without a word (#3).
+    pub left_out: Vec<String>,
     pub lang: Option<String>,
     /// The newest this many board days, when it is a number above 0.
     pub since: Option<usize>,
@@ -40,8 +43,10 @@ pub fn route(path: &str, query: &[(String, String)]) -> Route {
     let value = |key: &str| query.iter().find(|(name, _)| name == key).map(|(_, value)| value.as_str());
     let json = value("format") == Some("json");
     if path == "/api/search" {
+        let (words, left_out) = words(value("q").unwrap_or(""));
         return Route::Search(SearchQuery {
-            words: words(value("q").unwrap_or("")),
+            words,
+            left_out,
             lang: value("lang").filter(|lang| !lang.is_empty()).map(str::to_string),
             since: value("since").and_then(above_0),
             page: value("page").and_then(above_0).unwrap_or(1),
@@ -76,19 +81,23 @@ fn owner_and_name(rest: &str) -> Option<(String, String)> {
 
 /// The words of a query cut to `QUERY_LIMIT` characters: its pieces between white space, lowercased, leaving out a
 /// piece with no letter or digit, so that a query of spaces or punctuation has no word to match. A word is read once,
-/// and no more than `WORD_LIMIT` of them.
-fn words(q: &str) -> Vec<String> {
+/// and no more than `WORD_LIMIT` of them. The words after those, each once, come second: the search leaves them out,
+/// and its answer names them (#3).
+fn words(q: &str) -> (Vec<String>, Vec<String>) {
     let cut: String = q.chars().take(QUERY_LIMIT).collect();
     let mut words: Vec<String> = Vec::new();
+    let mut left_out: Vec<String> = Vec::new();
     for word in cut.split_whitespace().filter(|piece| piece.chars().any(char::is_alphanumeric)).map(crate::list::lowercase) {
-        if words.len() == WORD_LIMIT {
-            break;
+        if words.contains(&word) || left_out.contains(&word) {
+            continue;
         }
-        if !words.contains(&word) {
+        if words.len() < WORD_LIMIT {
             words.push(word);
+        } else {
+            left_out.push(word);
         }
     }
-    words
+    (words, left_out)
 }
 
 fn above_0(text: &str) -> Option<usize> {
@@ -130,6 +139,7 @@ mod tests {
             search(&given),
             SearchQuery {
                 words: vec!["pdf".into(), "reader".into()],
+                left_out: vec![],
                 lang: Some("Rust".into()),
                 since: Some(7),
                 page: 2,
@@ -138,7 +148,7 @@ mod tests {
         );
         assert_eq!(
             search(&[("q", "pdf")]),
-            SearchQuery { words: vec!["pdf".into()], lang: None, since: None, page: 1, json: false }
+            SearchQuery { words: vec!["pdf".into()], left_out: vec![], lang: None, since: None, page: 1, json: false }
         );
     }
 
@@ -164,6 +174,14 @@ mod tests {
     fn a_query_reads_at_most_8_words() {
         let words = search(&[("q", "one two three four five six seven eight nine ten")]).words;
         assert_eq!(words, vec!["one", "two", "three", "four", "five", "six", "seven", "eight"]);
+    }
+
+    #[test]
+    fn the_words_past_the_eighth_are_kept_as_left_out_each_once() {
+        let asked = search(&[("q", "a b c d e f g h pdf A parser pdf")]);
+        assert_eq!(asked.words, vec!["a", "b", "c", "d", "e", "f", "g", "h"]);
+        assert_eq!(asked.left_out, vec!["pdf", "parser"]);
+        assert!(search(&[("q", "pdf reader")]).left_out.is_empty());
     }
 
     #[test]

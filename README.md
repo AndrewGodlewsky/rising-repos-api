@@ -15,6 +15,13 @@ It has answered at `risingrepos.com/api/` since 27 November 2026, built from
 - why it is a repository of its own, how it gets its list, and how it is pinned, tested, and deployed
   ([rising-repos-site#175](https://github.com/AndrewGodlewsky/rising-repos-site/issues/175)).
 
+`/api/search` reads at most the first eight words of `q`, within its first 100 characters, for the CPU. When a
+query has more, the answer names the words it left out: a line after the first in Markdown, and `left_out` in JSON,
+which is absent otherwise. The next page's address holds only the words read (#3).
+
+An address under `/api/` that the service does not know answers 404 with every address it does, each path of the
+OpenAPI description and `/api/mcp` among them (#3).
+
 It also answers a README's card, which an owner pastes into their repository's README
 ([rising-repos-site#333](https://github.com/AndrewGodlewsky/rising-repos-site/issues/333)):
 
