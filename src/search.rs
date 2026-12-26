@@ -45,6 +45,7 @@ mod tests {
     fn query(words: &[&str], lang: Option<&str>, since: Option<usize>) -> SearchQuery {
         SearchQuery {
             words: words.iter().map(|word| word.to_string()).collect(),
+            left_out: vec![],
             lang: lang.map(str::to_string),
             since,
             page: 1,

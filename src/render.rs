@@ -2,7 +2,7 @@
 //! know, in Markdown or in JSON (rising-repos-site#173). A repository is one line in the form of the site's agent copy.
 
 use crate::list::{List, Repo};
-use crate::route::SearchQuery;
+use crate::route::{SearchQuery, WORD_LIMIT};
 use crate::search;
 
 /// The repositories on a page of a search (rising-repos-site#173).
@@ -21,7 +21,9 @@ const SITE: &str = "https://risingrepos.com";
 const OWNER_WRITTEN: &str = r#"["full_name","language","description"]"#;
 
 /// A page of a search's `hits`, all of them in their order, for the page `query` asks for. `base` is the search's
-/// address, which the next page's address is made from.
+/// address, which the next page's address is made from. When the query had more words than the search reads, the
+/// answer names those it left out, in a line after the first or in `left_out`, so that an agent does not take the
+/// matches for a search of every word it sent (#3). The next page's address holds only the words read.
 pub fn search_answer(hits: &[Repo], query: &SearchQuery, base: &str) -> (String, &'static str) {
     let pages = hits.len().div_ceil(PAGE_SIZE).max(1);
     let page = query.page;
@@ -29,8 +31,14 @@ pub fn search_answer(hits: &[Repo], query: &SearchQuery, base: &str) -> (String,
     let next = (page < pages).then(|| next_address(query, base, page + 1));
     if query.json {
         let repositories: Vec<String> = shown.map(|repo| repo_json(repo, None)).collect();
+        let left_out = if query.left_out.is_empty() {
+            String::new()
+        } else {
+            let words: Vec<String> = query.left_out.iter().map(|word| json_string(word)).collect();
+            format!(r#","left_out":[{}]"#, words.join(","))
+        };
         let body = format!(
-            r#"{{"format":1,"matches":{},"page":{page},"pages":{pages},"next":{},"owner_line":{},"owner_written":{OWNER_WRITTEN},"repositories":[{}]}}"#,
+            r#"{{"format":1,"matches":{},"page":{page},"pages":{pages},"next":{}{left_out},"owner_line":{},"owner_written":{OWNER_WRITTEN},"repositories":[{}]}}"#,
             hits.len(),
             next.as_deref().map_or("null".into(), json_string),
             json_string(OWNER_LINE),
@@ -45,6 +53,13 @@ pub fn search_answer(hits: &[Repo], query: &SearchQuery, base: &str) -> (String,
     let mut body = format!("{count}; this is page {page} of {pages}");
     if let Some(next) = next {
         body += &format!("; next: {next}");
+    }
+    if !query.left_out.is_empty() {
+        let words: Vec<String> = query.left_out.iter().map(|word| format!("\"{}\"", one_line(word))).collect();
+        body += &format!(
+            "\nOnly the first {WORD_LIMIT} words were searched. Left out: {}. Ask again with fewer words to search for them.",
+            words.join(", ")
+        );
     }
     body += &format!("\n{OWNER_LINE}\n\n");
     if page > pages {
@@ -276,7 +291,7 @@ mod tests {
     }
 
     fn query(page: usize, json: bool) -> SearchQuery {
-        SearchQuery { words: vec!["pdf".into()], lang: Some("Rust".into()), since: Some(7), page, json }
+        SearchQuery { left_out: vec![], words: vec!["pdf".into()], lang: Some("Rust".into()), since: Some(7), page, json }
     }
 
     fn answer(count: usize, query: &SearchQuery) -> String {
@@ -298,7 +313,7 @@ mod tests {
 
     #[test]
     fn the_next_address_carries_every_word_and_the_format_safely() {
-        let asked = SearchQuery { words: vec!["c++".into(), "é&x".into()], lang: None, since: None, page: 1, json: true };
+        let asked = SearchQuery { left_out: vec![], words: vec!["c++".into(), "é&x".into()], lang: None, since: None, page: 1, json: true };
         let (body, _) = search_answer(&many(25).repos().collect::<Vec<_>>(), &asked, BASE);
         assert!(body.contains(r#""next":"https://risingrepos.com/api/search?q=c%2B%2B%20%C3%A9%26x&page=2&format=json""#), "{body}");
     }
@@ -315,7 +330,7 @@ mod tests {
     fn a_line_is_the_agent_copys_form() {
         let list = fixture();
         let hits: Vec<Repo> = list.repos().collect();
-        let (body, kind) = search_answer(&hits, &SearchQuery { words: vec!["a".into()], lang: None, since: None, page: 1, json: false }, BASE);
+        let (body, kind) = search_answer(&hits, &SearchQuery { left_out: vec![], words: vec!["a".into()], lang: None, since: None, page: 1, json: false }, BASE);
         assert_eq!(kind, MARKDOWN);
         assert!(body.lines().any(|line| line
             == r#"pallets/flask | Python | stars 75,297 | last on 2026-11-26 at #221 | "The Python micro framework for building web applications.""#));
@@ -326,7 +341,7 @@ mod tests {
     fn json_holds_the_same() {
         let list = fixture();
         let flask: Vec<Repo> = list.repos().filter(|repo| repo.full_name == "pallets/flask").collect();
-        let asked = SearchQuery { words: vec!["flask".into()], lang: None, since: None, page: 1, json: true };
+        let asked = SearchQuery { left_out: vec![], words: vec!["flask".into()], lang: None, since: None, page: 1, json: true };
         let (body, kind) = search_answer(&flask, &asked, BASE);
         assert_eq!(kind, JSON);
         assert_eq!(
@@ -359,7 +374,7 @@ mod tests {
         let list = fixture();
         let flask = list.repos().find(|repo| repo.full_name == "pallets/flask").unwrap();
         let odd = Repo { description: "One\nTwo \"three\"\r\u{2028}four\\ \u{1}", ..flask };
-        let asked = SearchQuery { words: vec!["flask".into()], lang: None, since: None, page: 1, json: false };
+        let asked = SearchQuery { left_out: vec![], words: vec!["flask".into()], lang: None, since: None, page: 1, json: false };
         let (body, _) = search_answer(&[odd], &asked, BASE);
         let repo_lines: Vec<&str> = body.lines().filter(|line| line.starts_with("pallets/flask")).collect();
         assert_eq!(repo_lines, [r#"pallets/flask | Python | stars 75,297 | last on 2026-11-26 at #221 | "One Two \"three\"  four\\ \u0001""#]);
@@ -388,7 +403,7 @@ mod tests {
         let hits: Vec<Repo> = list.repos().collect();
         let flask = hits[2];
         for json in [false, true] {
-            let asked = SearchQuery { words: vec!["a".into()], lang: None, since: None, page: 1, json };
+            let asked = SearchQuery { left_out: vec![], words: vec!["a".into()], lang: None, since: None, page: 1, json };
             assert!(search_answer(&hits, &asked, BASE).0.contains(OWNER_LINE), "search, json {json}");
             assert!(search_answer(&[], &asked, BASE).0.contains(OWNER_LINE), "no match, json {json}");
             assert!(repo_answer(&flask, json).0.contains(OWNER_LINE), "repository, json {json}");
@@ -423,6 +438,39 @@ mod tests {
     #[test]
     fn with_no_list_the_link_leads_home_and_no_browser_keeps_it() {
         assert_eq!(go(None, "pdf-labs", "PDF-Kit"), (HOME.to_string(), false));
+    }
+
+    #[test]
+    fn an_answer_names_the_words_it_left_out_in_markdown_and_in_json() {
+        let list = many(25);
+        let hits: Vec<Repo> = list.repos().collect();
+        let asked = SearchQuery {
+            left_out: vec!["pdf".into(), "parser".into()],
+            words: vec!["a".into()],
+            lang: None,
+            since: None,
+            page: 1,
+            json: false,
+        };
+        let (body, _) = search_answer(&hits, &asked, BASE);
+        assert_eq!(
+            body.lines().nth(1),
+            Some(r#"Only the first 8 words were searched. Left out: "pdf", "parser". Ask again with fewer words to search for them."#),
+            "{body}"
+        );
+        let (json, _) = search_answer(&hits, &SearchQuery { json: true, ..asked }, BASE);
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(value["left_out"], serde_json::json!(["pdf", "parser"]), "{json}");
+    }
+
+    #[test]
+    fn an_answer_that_left_out_no_word_says_nothing_of_it() {
+        let list = many(3);
+        let hits: Vec<Repo> = list.repos().collect();
+        let (body, _) = search_answer(&hits, &query(1, false), BASE);
+        assert!(!body.contains("Left out"), "{body}");
+        let (json, _) = search_answer(&hits, &query(1, true), BASE);
+        assert!(!json.contains("left_out"), "{json}");
     }
 
     #[test]

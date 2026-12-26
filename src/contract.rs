@@ -148,7 +148,7 @@ pub fn document() -> Value {
         (
             "/search",
             "searchRepositories",
-            "Find all words in names and descriptions, newest first. Empty words give no matches.",
+            "Find all words in names and descriptions, newest first. Empty words give no matches. Words past the eighth are not read, and the answer lists them in left_out.",
             "q lang since page format",
         ),
         ("/repo/{owner}/{name}", "getRanks", "Read all appearances of a repository.", "owner name format"),
