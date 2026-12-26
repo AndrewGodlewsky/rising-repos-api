@@ -113,15 +113,26 @@ pub fn go(list: Option<&List>, owner: &str, name: &str) -> (String, bool) {
     (best.unwrap_or_else(|| HOME.to_string()), true)
 }
 
-/// The lines for an address under /api/ that the service does not know.
+/// The lines for an address under /api/ that the service does not know. It names every address the service answers,
+/// each path of the OpenAPI description among them, so that an agent that guessed wrong finds the one it wanted
+/// (#3).
 pub fn not_found() -> String {
     format!(
-        "Nothing is at this address. The query service answers four:\n\
-         - {SITE}/api/search?q=<words>&lang=<language>&since=<board days>&page=<n>, with &format=json for JSON\n\
-         - {SITE}/api/repo/<owner>/<name>, with ?format=json for JSON\n\
+        "Nothing is at this address. The query service answers these:\n\
+         - {SITE}/api/, the index, with questions to start from\n\
+         - {SITE}/api/openapi.json, the OpenAPI description of every address below\n\
+         - {SITE}/api/discover?q=<words>, a search of names, descriptions, summaries and topics, with filters\n\
+         - {SITE}/api/topics?q=<words>, the topics and their counts\n\
+         - {SITE}/api/profile/<id> and {SITE}/api/profile/<owner>/<name>, a repository's profile\n\
+         - {SITE}/api/related/<id>, repositories that share its topics\n\
+         - {SITE}/api/search?q=<words>&lang=<language>&since=<board days>&page=<n>, a search of names and \
+         descriptions\n\
+         - {SITE}/api/repo/<owner>/<name>, a repository's rank on each board day\n\
          - {SITE}/api/badge/<owner>/<name> and {SITE}/api/go/<owner>/<name>: a repository's README card, and the \
          link under it\n\
-         The guide for visiting agents is {SITE}/llms.txt.\n"
+         - {SITE}/api/mcp, the same reads for MCP clients, by JSON-RPC over POST\n\
+         Search, repo, discover, topics and profiles take format=json, and discover, topics and profiles also take \
+         format=html. The guide for visiting agents is {SITE}/llms.txt.\n"
     )
 }
 
@@ -412,6 +423,20 @@ mod tests {
     #[test]
     fn with_no_list_the_link_leads_home_and_no_browser_keeps_it() {
         assert_eq!(go(None, "pdf-labs", "PDF-Kit"), (HOME.to_string(), false));
+    }
+
+    #[test]
+    fn an_unknown_address_names_each_address_of_the_openapi_description_and_mcp() {
+        let body = not_found();
+        let document = crate::contract::document();
+        let paths = document["paths"].as_object().unwrap();
+        for path in paths.keys() {
+            let address = format!("https://risingrepos.com/api{}", path.replace('{', "<").replace('}', ">"));
+            assert!(body.contains(&address), "{address} missing from {body}");
+        }
+        for address in ["https://risingrepos.com/api/openapi.json", "https://risingrepos.com/api/mcp", "https://risingrepos.com/api/,"] {
+            assert!(body.contains(address), "{address} missing from {body}");
+        }
     }
 
     #[test]
