@@ -49,6 +49,13 @@ the catalogue from the same site on demand, in the parts that
 (#34). Both refresh after ten minutes.
 The catalogue adds GitHub IDs, board facts, generated README text and topic
 paths (rising-repos-site#505 to #510). A numeric profile link survives a rename.
+Every answer but the service index and the OpenAPI description sends
+`X-Robots-Tag: noindex` (#36). The service answers an unbounded number of
+addresses, every combination of filters and every repository at more than
+one address and format, and Google counts such a space against the whole
+site. The header keeps them out of search indexes while leaving them open
+to fetch. robots.txt is not used for this, because the agents that fetch for
+a person honour it, and the query service is there for them.
 The first unfiltered page of `/api/topics` also lists the distinct subjects
 before the first separator in those paths. Each link searches topics by
 the subject's name, so a reader without a form can reach topics beyond

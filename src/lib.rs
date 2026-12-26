@@ -62,6 +62,16 @@ type Store = &'static std::thread::LocalKey<RefCell<Cache>>;
 
 #[event(fetch)]
 async fn fetch(request: Request, env: Env, context: Context) -> Result<Response> {
+    let indexed = route::indexed(&request.path());
+    let response = serve(request, env, context).await?;
+    if !indexed {
+        response.headers().set("X-Robots-Tag", route::NOINDEX)?;
+    }
+    Ok(response)
+}
+
+/// The answer to `request`, which `fetch` sends with the header that keeps it out of search indexes (#36).
+async fn serve(request: Request, env: Env, context: Context) -> Result<Response> {
     let url = request.url()?;
     let path = url.path().strip_prefix("/api/").unwrap_or("unknown");
     if path.is_empty() || url.path() == "/api" {
