@@ -1719,3 +1719,28 @@ fn sharded_benchmark() {
          {after:.1} MB"
     );
 }
+
+#[test]
+fn only_the_index_and_the_openapi_document_may_be_indexed_by_search_engines() {
+    // #36: every other answer is one of an unbounded number of addresses, so it asks search engines to leave it out.
+    use crate::route::indexed;
+    for path in ["/api", "/api/", "/api/openapi.json"] {
+        assert!(indexed(path), "{path}");
+    }
+    for path in [
+        "/api/discover",
+        "/api/topics",
+        "/api/search",
+        "/api/profile/pallets/flask",
+        "/api/profile/1663468",
+        "/api/related/1663468",
+        "/api/repo/pallets/flask",
+        "/api/badge/pallets/flask",
+        "/api/go/pallets/flask",
+        "/api/mcp",
+        "/api/nothing-here",
+        "/api/openapi.json/more",
+    ] {
+        assert!(!indexed(path), "{path}");
+    }
+}

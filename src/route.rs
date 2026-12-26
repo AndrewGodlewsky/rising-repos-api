@@ -95,6 +95,19 @@ fn above_0(text: &str) -> Option<usize> {
     text.parse::<usize>().ok().filter(|number| *number > 0)
 }
 
+/// What every answer sends but those of `indexed` addresses: search engines are asked to leave it out of their
+/// indexes. The service answers an unbounded number of addresses, every combination of filters and every repository
+/// at more than one address and format, and Google counts such a space against the whole site (#36). Fetching stays
+/// open, so a visiting agent reads it as before: robots.txt does not shut it, since agents that fetch for a person
+/// honour that file.
+pub const NOINDEX: &str = "noindex";
+
+/// Whether search engines may index the answer at `path`, the request's whole path: only the service's index and its
+/// OpenAPI document, which describe it, and are one address each (#36).
+pub fn indexed(path: &str) -> bool {
+    matches!(path, "/api" | "/api/" | "/api/openapi.json")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
