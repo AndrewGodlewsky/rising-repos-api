@@ -52,6 +52,41 @@ impl Page {
         self.line("p", &facts.join(" · "));
     }
 
+    /// What catalogue format 4 says a repository plugs into, needs and is ready for, on one line
+    /// (rising-repos-site#659).
+    fn adoption(&mut self, r: &Value) {
+        let mut said = vec![];
+        for (key, label) in [
+            ("maturity", "Maturity"),
+            ("ai_addon", "AI add-on"),
+            ("ai_clients", "Works with"),
+            ("requirements", "Requires"),
+            ("data_locality", "Runs"),
+            ("llm_providers", "Model providers"),
+            ("integrates_with", "Integrates with"),
+            ("built_on", "Built on"),
+            ("commercial_model", "Commercial model"),
+            ("paper_implementation", "Paper implementation"),
+            ("audience", "For"),
+        ] {
+            if let Some(word) = r[key].as_str() {
+                said.push(format!("{label} {}", self.literal(word)));
+            } else if let Some(list) = r[key].as_array() {
+                let names: Vec<_> = list.iter().map(|name| self.literal(text(name))).collect();
+                said.push(format!("{label} {}", if names.is_empty() { "none named".into() } else { names.join(", ") }));
+            }
+        }
+        for (key, label) in [("inputs", "Takes in"), ("outputs", "Produces")] {
+            let names: Vec<_> = items(&r["modalities"][key]).map(|name| self.literal(text(name))).collect();
+            if !names.is_empty() {
+                said.push(format!("{label} {}", names.join(", ")));
+            }
+        }
+        if !said.is_empty() {
+            self.line("p", &format!("{} (generated)", said.join(" · ")));
+        }
+    }
+
     /// The guide's choices as links on one line, each with its count.
     fn choices(&self, label: &str, list: &Value) -> Option<String> {
         let links: Vec<_> =
@@ -191,6 +226,7 @@ impl Page {
         if !form.is_empty() {
             self.line("p", &format!("{} (generated)", form.join(" · ")));
         }
+        self.adoption(r);
         if full {
             let mut facts = vec![];
             for (k, label) in [
@@ -306,6 +342,11 @@ pub fn render(path: &str, q: &Query, data: &Value) -> (String, &'static str) {
                     "kind",
                     "platform",
                     "alternative_to",
+                    "ai_addon",
+                    "ai_clients",
+                    "requirements",
+                    "data_locality",
+                    "maturity",
                     "detail",
                     "view",
                 ] {

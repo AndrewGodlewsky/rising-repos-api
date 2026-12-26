@@ -11,10 +11,12 @@ use crate::list::{List, Repo};
 use std::cell::OnceCell;
 use std::collections::HashMap;
 
-pub const FIELDS: usize = 8;
+pub const FIELDS: usize = 10;
 /// The order #24 and #25 set: name, topics, the products it is an alternative to, generated headline, search phrases,
 /// generated summary, how it works, then the owner's description. Format 3 adds the third, fifth and seventh; an older
-/// catalogue leaves them empty, which scores nothing and changes no other field's weight.
+/// catalogue leaves them empty, which scores nothing and changes no other field's weight. Format 4 adds the last two,
+/// the products a repository plugs into and those it is built on (rising-repos-site#659). They weigh little: a plugin
+/// for a product should come after the products that are like it.
 pub const SOURCE: [&str; FIELDS] = [
     "name",
     "topic",
@@ -24,10 +26,14 @@ pub const SOURCE: [&str; FIELDS] = [
     "generated summary",
     "generated how",
     "owner description",
+    "integrations",
+    "built on",
 ];
-const WEIGHT: [f32; FIELDS] = [5.0, 3.0, 2.8, 2.5, 2.0, 1.5, 1.2, 1.0];
+/// The first of the two fields that name what a repository works with rather than what it is.
+const PLUGS: usize = 8;
+const WEIGHT: [f32; FIELDS] = [5.0, 3.0, 2.8, 2.5, 2.0, 1.5, 1.2, 1.0, 1.0, 1.0];
 /// Length normalisation per field. A long summary says more words without saying more about each one.
-const B: [f32; FIELDS] = [0.3, 0.3, 0.3, 0.5, 0.5, 0.75, 0.75, 0.75];
+const B: [f32; FIELDS] = [0.3, 0.3, 0.3, 0.5, 0.5, 0.75, 0.75, 0.75, 0.3, 0.3];
 const K1: f32 = 1.2;
 /// Counting more than a few occurrences of one term in one field adds no evidence.
 const CAP: u32 = 4;
@@ -161,6 +167,9 @@ pub struct Concept {
     pub terms: Vec<Term>,
     /// A platform the visitor named, or the product in `X alternative`, which a partial match may never drop.
     pub required: bool,
+    /// The product in `X alternative`. A project that plugs into X or is built on it does not replace it, so the two
+    /// fields that say so are no evidence for this word (rising-repos-site#659).
+    pub replaced: bool,
 }
 
 fn joiner(b: u8) -> bool {
@@ -237,7 +246,8 @@ pub fn concepts(words: &[String], anchor: Option<&str>, list: &List) -> Vec<Conc
                 }
             }
             kept.sort_by_key(|t| t.kind != Kind::Word);
-            Concept { word: word.clone(), terms: kept, required: required(word) || anchor == Some(word.as_str()) }
+            let replaced = anchor == Some(word.as_str());
+            Concept { word: word.clone(), terms: kept, required: required(word) || replaced, replaced }
         })
         .collect()
 }
@@ -246,9 +256,10 @@ pub fn concepts(words: &[String], anchor: Option<&str>, list: &List) -> Vec<Conc
 pub fn fields<'a>(repo: &Repo<'a>) -> Option<[&'a str; FIELDS]> {
     let detail = repo.detail?;
     let (name, description) = repo.haystack.split_once(' ')?;
-    let mut parts = detail.keywords.splitn(6, '\t');
-    let [headline, topics, summary, alternatives, phrases, how] = std::array::from_fn(|_| parts.next().unwrap_or(""));
-    Some([name, topics, alternatives, headline, phrases, summary, how, description])
+    let mut parts = detail.keywords.splitn(8, '\t');
+    let [headline, topics, summary, alternatives, phrases, how, integrations, built_on] =
+        std::array::from_fn(|_| parts.next().unwrap_or(""));
+    Some([name, topics, alternatives, headline, phrases, summary, how, description, integrations, built_on])
 }
 
 fn starts_word(text: &str, at: usize) -> bool {
@@ -440,6 +451,9 @@ impl<'q> Matcher<'q> {
                     continue;
                 }
                 let (c, t) = self.terms[g];
+                if f >= PLUGS && self.concepts[c].replaced {
+                    continue;
+                }
                 let term = self.term(g);
                 found.mask |= 1 << c;
                 found.tf[c] += WEIGHT[f] * term.weight * k as f32 / norm;
@@ -592,7 +606,7 @@ impl Index {
 
     /// How many repositories a search for `word` alone would match, counting no further than `KNOWN`.
     fn usage(&self, list: &List, word: &str) -> u32 {
-        let alone = [Concept { word: word.into(), terms: vec![Term::new(word, 1.0, Kind::Word)], required: false }];
+        let alone = [Concept { word: word.into(), terms: vec![Term::new(word, 1.0, Kind::Word)], required: false, replaced: false }];
         let matcher = Matcher::new(&alone);
         let mut used = 0;
         for doc in 0..list.len() {
