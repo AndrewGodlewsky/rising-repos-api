@@ -55,7 +55,8 @@ pub fn search_answer(hits: &[Repo], query: &SearchQuery, base: &str) -> (String,
         body += &format!("; next: {next}");
     }
     if !query.left_out.is_empty() {
-        let words: Vec<String> = query.left_out.iter().map(|word| format!("\"{}\"", one_line(word))).collect();
+        // Quoted as a description is, so that a word holding a quotation mark cannot end its quotation early.
+        let words: Vec<String> = query.left_out.iter().map(|word| json_string(word)).collect();
         body += &format!(
             "\nOnly the first {WORD_LIMIT} words were searched. Left out: {}. Ask again with fewer words to search for them.",
             words.join(", ")
@@ -145,7 +146,8 @@ pub fn not_found() -> String {
          - {SITE}/api/repo/<owner>/<name>, a repository's rank on each board day\n\
          - {SITE}/api/badge/<owner>/<name> and {SITE}/api/go/<owner>/<name>: a repository's README card, and the \
          link under it\n\
-         - {SITE}/api/mcp, the same reads for MCP clients, by JSON-RPC over POST\n\
+         - {SITE}/api/mcp, for MCP clients, by JSON-RPC over POST: tools that search the archive, read the newest \
+         board, read a repository's profile or its rank history, find similar repositories, and compare two to five\n\
          Search, repo, discover, topics and profiles take format=json, and discover, topics and profiles also take \
          format=html. The guide for visiting agents is {SITE}/llms.txt.\n"
     )
@@ -474,17 +476,45 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_address_names_each_address_of_the_openapi_description_and_mcp() {
-        let body = not_found();
+    fn a_left_out_word_holding_a_quotation_mark_is_quoted_as_a_description_is() {
+        let list = many(3);
+        let hits: Vec<Repo> = list.repos().collect();
+        let asked = SearchQuery {
+            left_out: vec![r#"say"hi"#.into()],
+            words: vec!["a".into()],
+            lang: None,
+            since: None,
+            page: 1,
+            json: false,
+        };
+        let (body, _) = search_answer(&hits, &asked, BASE);
+        assert!(body.contains(r#""say\"hi""#), "{body}");
+        assert!(!body.contains(r#""say"hi""#), "{body}");
+    }
+
+    #[test]
+    fn an_unknown_address_names_exactly_the_addresses_the_service_answers() {
+        // The addresses under /api/ that the answer names, read from it as addresses, whatever words surround them:
+        // each up to its query, without the punctuation that follows it in a sentence.
+        let named: std::collections::BTreeSet<String> = not_found()
+            .split_whitespace()
+            .map(|token| token.trim_end_matches([',', ':', '.']))
+            .filter(|token| token.starts_with("https://risingrepos.com/api"))
+            .map(|token| token.split('?').next().unwrap().to_string())
+            .collect();
+        // What the service answers: each path of the OpenAPI description, with its parameters written <name>, and
+        // the three addresses that description leaves out, the index, the description itself, and MCP.
         let document = crate::contract::document();
-        let paths = document["paths"].as_object().unwrap();
-        for path in paths.keys() {
-            let address = format!("https://risingrepos.com/api{}", path.replace('{', "<").replace('}', ">"));
-            assert!(body.contains(&address), "{address} missing from {body}");
+        let mut answered: std::collections::BTreeSet<String> = document["paths"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(|path| format!("https://risingrepos.com/api{}", path.replace('{', "<").replace('}', ">")))
+            .collect();
+        for path in ["/", "/openapi.json", "/mcp"] {
+            answered.insert(format!("https://risingrepos.com/api{path}"));
         }
-        for address in ["https://risingrepos.com/api/openapi.json", "https://risingrepos.com/api/mcp", "https://risingrepos.com/api/,"] {
-            assert!(body.contains(address), "{address} missing from {body}");
-        }
+        assert_eq!(named, answered);
     }
 
     #[test]
