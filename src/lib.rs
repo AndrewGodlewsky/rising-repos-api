@@ -237,6 +237,10 @@ async fn refresh(began: f64, store: Store, source: &'static str) {
                 console_error!("the list could not be fetched from {source}: {error}");
             }
         }
+        // A value the pipeline added before this service knew it (rising-repos-site#659).
+        if let Some(list) = cache.list().filter(|list| !list.unread.is_empty()) {
+            console_error!("the catalogue has values this service does not know: {}", list.unread.join(", "));
+        }
     });
 }
 

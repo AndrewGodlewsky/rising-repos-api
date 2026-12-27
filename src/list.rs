@@ -19,11 +19,28 @@ const CATALOGUE: &str = "# rising-repos catalogue, format 1";
 const CATALOGUE_V2: &str = "# rising-repos catalogue, format 2";
 /// Format 3 adds established repositories that were never on a board, and fields describing what each one is (#25).
 pub const CATALOGUE_V3: &str = "# rising-repos catalogue, format 3";
+/// Format 4 adds what each repository plugs into, needs and says of its own stage (rising-repos-site#659).
+pub const CATALOGUE_V4: &str = "# rising-repos catalogue, format 4";
 const EXTRA: &str = "github_id\theadline\ttopics\tlicense\tpushed_at\tgained_1_day\trecent_forks\twhat_it_is";
 const DATED: &str = "created_at\tstar_band";
 /// The columns format 3 appends after format 2's, in order.
 pub const ENRICHED: [&str; 8] =
     ["source", "archived", "readme_language", "kind", "platforms", "alternatives_to", "search_phrases", "how"];
+/// The columns format 4 appends after format 3's, in order, each named as the summary's field it holds.
+pub const ADOPTION: [&str; 12] = [
+    "ai_addon",
+    "ai_clients",
+    "llm_providers",
+    "integrates_with",
+    "built_on",
+    "requirements",
+    "data_locality",
+    "commercial_model",
+    "paper_implementation",
+    "maturity",
+    "modalities",
+    "audience",
+];
 /// Every value a format 3 `kind` may take, besides empty.
 pub const KINDS: [&str; 12] = [
     "library",
@@ -39,6 +56,174 @@ pub const KINDS: [&str; 12] = [
     "template",
     "other",
 ];
+
+// Every value this service reads in each column of `ADOPTION`, as the site's contract for its summaries lists them. A
+// column that holds a list keeps a bit for each, in this order.
+pub const AI_ADDONS: [&str; 8] =
+    ["mcp-server", "agent-skill", "skill-hub", "workflow", "agent-config", "assistant-addon", "assistant", "other"];
+pub const AI_CLIENTS: [&str; 27] = [
+    "claude-code",
+    "claude-desktop",
+    "claude-app",
+    "codex",
+    "cursor",
+    "gemini-cli",
+    "github-copilot",
+    "windsurf",
+    "chatgpt",
+    "opencode",
+    "cline",
+    "roo-code",
+    "zed",
+    "vscode",
+    "jetbrains",
+    "aider",
+    "continue",
+    "goose",
+    "amp",
+    "kiro",
+    "open-webui",
+    "antigravity",
+    "pi",
+    "droid",
+    "any-mcp-client",
+    "any-skill-client",
+    "other",
+];
+pub const LLM_PROVIDERS: [&str; 19] = [
+    "openai",
+    "anthropic",
+    "google",
+    "mistral",
+    "deepseek",
+    "xai",
+    "groq",
+    "aws-bedrock",
+    "azure-openai",
+    "google-vertex",
+    "openrouter",
+    "huggingface",
+    "ollama",
+    "llama-cpp",
+    "vllm",
+    "mlx",
+    "local",
+    "openai-compatible",
+    "other",
+];
+pub const REQUIREMENTS: [&str; 4] = ["api-key", "paid-service", "gpu", "account"];
+pub const LOCALITIES: [&str; 3] = ["local-only", "local-optional", "cloud-required"];
+pub const COMMERCIAL_MODELS: [&str; 3] = ["open-core", "paid", "closed-source-free"];
+pub const PAPERS: [&str; 2] = ["official", "reproduction"];
+pub const MATURITIES: [&str; 6] = ["announced", "experimental", "beta", "stable", "unmaintained", "moved"];
+pub const MODALITIES: [&str; 8] = ["text", "code", "image", "audio", "video", "3d", "documents", "embeddings"];
+pub const AUDIENCES: [&str; 4] = ["developers", "end-users", "researchers", "administrators"];
+const _: () = assert!(AI_CLIENTS.len() <= u32::BITS as usize && LLM_PROVIDERS.len() <= u32::BITS as usize);
+
+/// The names `bits` holds of `of`, in its order.
+pub fn named(of: &'static [&'static str], bits: u32) -> impl Iterator<Item = &'static str> {
+    of.iter().enumerate().filter(move |(at, _)| bits & (1 << at) != 0).map(|(_, name)| *name)
+}
+
+/// What format 4 says a repository plugs into, needs and is ready for (rising-repos-site#659), all of it generated from
+/// its README. Everything is empty for an older catalogue, and for a summary from before the pipeline wrote it.
+#[derive(Debug, Default, PartialEq)]
+pub struct Adoption {
+    pub ai_addon: Option<&'static str>,
+    pub ai_clients: u32,
+    pub llm_providers: u32,
+    /// Nothing when the summary does not say, and no bit set when it says the main use needs none of them.
+    pub requirements: Option<u32>,
+    pub data_locality: Option<&'static str>,
+    pub commercial_model: Option<&'static str>,
+    pub paper_implementation: Option<&'static str>,
+    pub maturity: Option<&'static str>,
+    pub inputs: u32,
+    pub outputs: u32,
+    pub audience: u32,
+}
+
+/// The most different values kept in `List::unread`, which is only for the log.
+const UNREAD: usize = 20;
+
+/// Reads the values of `ADOPTION`. The pipeline that writes the summaries may add a value before this service knows it,
+/// and refusing the whole catalogue for one would stop every new board day from reaching the search. So a value that
+/// is written as these are but is not known is left out of its repository and noted. Anything else is refused.
+struct Reader<'a> {
+    unread: &'a mut Vec<String>,
+}
+
+impl Reader<'_> {
+    fn place(&mut self, value: &str, known: &'static [&'static str], column: &str) -> Result<Option<usize>, String> {
+        let at = known.iter().position(|k| *k == value);
+        if at.is_none() {
+            let slug = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
+            if value.is_empty() || value.len() > 40 || !value.bytes().all(slug) {
+                return Err(format!("{column} is {value:?}"));
+            }
+            let note = format!("{column} {value}");
+            if self.unread.len() < UNREAD && !self.unread.contains(&note) {
+                self.unread.push(note);
+            }
+        }
+        Ok(at)
+    }
+
+    fn one(&mut self, field: &str, known: &'static [&'static str], column: &str) -> Result<Option<&'static str>, String> {
+        if field.is_empty() {
+            return Ok(None);
+        }
+        Ok(self.place(field, known, column)?.map(|at| known[at]))
+    }
+
+    fn set(&mut self, values: &[String], known: &'static [&'static str], column: &str) -> Result<u32, String> {
+        let mut bits = 0;
+        for value in values {
+            bits |= self.place(value, known, column)?.map_or(0, |at| 1 << at);
+        }
+        Ok(bits)
+    }
+
+    fn many(&mut self, field: &str, known: &'static [&'static str], column: &str) -> Result<u32, String> {
+        self.set(&strings(field, column)?, known, column)
+    }
+
+    fn adoption(&mut self, fields: [&str; ADOPTION.len()]) -> Result<Adoption, String> {
+        let [addon, clients, providers, _, _, needs, locality, commercial, paper, maturity, media, audience] = fields;
+        let (mut inputs, mut outputs) = (0, 0);
+        if !media.is_empty() {
+            let wrong = "modalities is not a JSON object of two arrays, inputs and outputs";
+            let found: std::collections::BTreeMap<String, Vec<String>> =
+                serde_json::from_str(media).map_err(|_| wrong)?;
+            let (Some(taken), Some(given), 2) = (found.get("inputs"), found.get("outputs"), found.len()) else {
+                return Err(wrong.into());
+            };
+            inputs = self.set(taken, &MODALITIES, "modalities")?;
+            outputs = self.set(given, &MODALITIES, "modalities")?;
+        }
+        Ok(Adoption {
+            ai_addon: self.one(addon, &AI_ADDONS, "ai_addon")?,
+            ai_clients: self.many(clients, &AI_CLIENTS, "ai_clients")?,
+            llm_providers: self.many(providers, &LLM_PROVIDERS, "llm_providers")?,
+            requirements: self.needs(needs)?,
+            data_locality: self.one(locality, &LOCALITIES, "data_locality")?,
+            commercial_model: self.one(commercial, &COMMERCIAL_MODELS, "commercial_model")?,
+            paper_implementation: self.one(paper, &PAPERS, "paper_implementation")?,
+            maturity: self.one(maturity, &MATURITIES, "maturity")?,
+            inputs,
+            outputs,
+            audience: self.many(audience, &AUDIENCES, "audience")?,
+        })
+    }
+
+    /// No requirement at all is a claim of its own, so it is made only by an empty list, and never by a list whose
+    /// values this service left out.
+    fn needs(&mut self, field: &str) -> Result<Option<u32>, String> {
+        let values = strings(field, "requirements")?;
+        let bits = self.set(&values, &REQUIREMENTS, "requirements")?;
+        Ok((bits != 0 || (!field.is_empty() && values.is_empty())).then_some(bits))
+    }
+}
 
 /// The catalogue adds these to a board record. The original list stays small for cards and exact searches (#505).
 #[derive(Debug, PartialEq)]
@@ -63,10 +248,17 @@ pub struct Detail {
     /// Lowercased.
     pub platforms: Vec<String>,
     pub alternatives: Vec<String>,
-    pub phrases: Vec<String>,
+    /// Where the search phrases are, and the products named in the two lists of format 4: only an answer that shows
+    /// them reads them as strings of their own, which over the whole catalogue would take several MB of the isolate's
+    /// 128 (rising-repos-site#659).
+    phrases: Range<usize>,
+    integrates_with: Range<usize>,
+    built_on: Range<usize>,
     how: Range<usize>,
+    pub adoption: Adoption,
     /// The generated and listed text a search reads, lowercased, in the order `retrieval::fields` splits: headline,
-    /// topics, summary, alternatives, search phrases and how, separated by tabs.
+    /// topics, summary, alternatives, search phrases, how, and from format 4 on the products it integrates with and
+    /// those it is built on, separated by tabs.
     pub keywords: String,
 }
 
@@ -79,13 +271,20 @@ fn strings(field: &str, name: &str) -> Result<Vec<String>, String> {
 }
 
 impl Detail {
-    fn parse(rest: &str, start: usize, format: u8) -> Result<Self, String> {
+    fn parse(rest: &str, start: usize, format: u8, unread: &mut Vec<String>) -> Result<Self, String> {
         // The older catalogue may still be cached when Search adds the two new menus (#22), and format 3 may be
         // published before or after this service reads it (#25).
         let mut enriched = [""; ENRICHED.len()];
+        let mut adopted = [""; ADOPTION.len()];
         let (details, created, band) = if format >= 2 {
-            let mut pieces = rest.rsplitn(if format == 3 { 3 + ENRICHED.len() } else { 3 }, '\t');
-            if format == 3 {
+            let later = enriched.len() * usize::from(format >= 3) + adopted.len() * usize::from(format >= 4);
+            let mut pieces = rest.rsplitn(3 + later, '\t');
+            if format >= 4 {
+                for slot in adopted.iter_mut().rev() {
+                    *slot = pieces.next().ok_or("missing format 4 fields")?;
+                }
+            }
+            if format >= 3 {
                 for slot in enriched.iter_mut().rev() {
                     *slot = pieces.next().ok_or("missing format 3 fields")?;
                 }
@@ -111,19 +310,39 @@ impl Detail {
         // Lowercased, so that a facet counts `Linux` and `linux` as one platform.
         let platforms = strings(platforms, "platforms")?.iter().map(|p| lowercase(p)).collect();
         let alternatives = strings(alternatives, "alternatives_to")?;
-        let phrases = strings(phrases, "search_phrases")?;
+        let [integrates, built] = [adopted[3], adopted[4]];
+        // Where a piece of `rest` is in the list's text. An older format's missing column is empty and no piece of
+        // it, and an empty place reads the same wherever it is.
+        let place = |piece: &str| {
+            if piece.is_empty() {
+                return 0..0;
+            }
+            let at = start + (piece.as_ptr() as usize - rest.as_ptr() as usize);
+            at..at + piece.len()
+        };
+        let adoption = Reader { unread }.adoption(adopted)?;
+        let mut words = format!(
+            "{headline}\t{}\t{summary}\t{}\t{}\t{how}",
+            topics.join(" "),
+            alternatives.join(" "),
+            strings(phrases, "search_phrases")?.join(" ")
+        );
+        if format >= 4 {
+            for (names, column) in [(integrates, "integrates_with"), (built, "built_on")] {
+                words.push('\t');
+                words.push_str(&strings(names, column)?.join(" "));
+            }
+        }
+        // Lowercased once it is whole, into a string of its own length: one that grew would hold twice what it needs,
+        // which over the whole catalogue is 17 MB of the isolate's 128.
+        let keywords = lowercase(&words);
         let headline_at = start + id.len() + 1;
         let end = start + details.len();
         let created_at = end + 1;
         Ok(Self {
             id: id.parse().map_err(|_| "invalid GitHub id")?,
             headline: headline_at..headline_at + headline.len(),
-            keywords: lowercase(&format!(
-                "{headline}\t{}\t{summary}\t{}\t{}\t{how}",
-                topics.join(" "),
-                alternatives.join(" "),
-                phrases.join(" ")
-            )),
+            keywords,
             topics,
             license: license.to_string(),
             star_band: band.to_string(),
@@ -147,8 +366,11 @@ impl Detail {
             },
             platforms,
             alternatives,
-            phrases,
-            how: start + rest.len() - how.len()..start + rest.len(),
+            phrases: place(phrases),
+            integrates_with: place(integrates),
+            built_on: place(built),
+            how: place(how),
+            adoption,
         })
     }
 }
@@ -156,9 +378,12 @@ impl Detail {
 /// The list, parsed: every repository in it, newest last board day first, then the better rank that day, and then
 /// established repositories, which were never on a board, most stars first.
 pub struct List {
-    pub dated: bool,
-    /// Format 3: kinds, platforms, alternatives and established repositories may be present (#25).
-    pub enriched: bool,
+    /// The catalogue's format, or 0 for the board list. Format 2 dates each repository (#22), format 3 may hold kinds,
+    /// platforms, alternatives and established repositories (#25), and format 4 what each one plugs into and needs
+    /// (rising-repos-site#659).
+    pub format: u8,
+    /// Values of format 4 that this service does not know and left out, as `ai_clients some-new-editor`, for the log.
+    pub unread: Vec<String>,
     text: String,
     /// Each repository's name and description, lowercased, one after another.
     lower: String,
@@ -197,6 +422,9 @@ pub struct Repo<'a> {
     pub summary: &'a str,
     /// How the project works, generated, as format 3 publishes it, or empty.
     pub how: &'a str,
+    pub phrases: Names<'a>,
+    pub integrates_with: Names<'a>,
+    pub built_on: Names<'a>,
     /// False for an established repository: its board day, ranks and history are empty, and never stand for one (#25).
     pub on_board: bool,
     pub full_name: &'a str,
@@ -212,6 +440,17 @@ pub struct Repo<'a> {
     pub description: &'a str,
     /// The name and the description, lowercased, which a search's words are looked for in.
     pub haystack: &'a str,
+}
+
+/// A JSON array of names as the catalogue writes it, or nothing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Names<'a>(&'a str);
+
+impl Names<'_> {
+    /// Each name. `parse` has read them, so none is left out.
+    pub fn list(self) -> Vec<String> {
+        strings(self.0, "").unwrap_or_default()
+    }
 }
 
 /// A repository's board days and its rank on each, as the list writes them: `2026-11-25:182,2026-11-26:221`.
@@ -255,7 +494,7 @@ impl fmt::Display for ListError {
     }
 }
 
-/// The second line of a list in `format`, 0 for the board list and 1 to 3 for the catalogue.
+/// The second line of a list in `format`, 0 for the board list and 1 to 4 for the catalogue.
 pub fn header(format: u8) -> String {
     let mut header = FIELDS.join("\t");
     if format >= 1 {
@@ -266,9 +505,13 @@ pub fn header(format: u8) -> String {
         header.push('\t');
         header.push_str(DATED);
     }
-    if format == 3 {
+    if format >= 3 {
         header.push('\t');
         header.push_str(&ENRICHED.join("\t"));
+    }
+    if format >= 4 {
+        header.push('\t');
+        header.push_str(&ADOPTION.join("\t"));
     }
     header
 }
@@ -300,6 +543,7 @@ impl List {
             Some(CATALOGUE) => (true, 1),
             Some(CATALOGUE_V2) => (true, 2),
             Some(CATALOGUE_V3) => (true, 3),
+            Some(CATALOGUE_V4) => (true, 4),
             Some("") | None => return Err(refuse(1, "the list is empty".into())),
             Some(other) => return Err(refuse(1, format!("the list says {other:?}, and this service reads {FORMAT_LINE:?}"))),
         };
@@ -310,6 +554,7 @@ impl List {
         let mut rows = Vec::with_capacity(lines.len());
         let mut days = Vec::new();
         let mut ids = std::collections::HashSet::new();
+        let mut unread = Vec::new();
         for (index, line) in lines.iter().enumerate().skip(2) {
             let mut base = line.clone();
             if catalogue {
@@ -318,7 +563,8 @@ impl List {
             }
             let start = base.end + 1;
             let detail = if catalogue {
-                Some(Detail::parse(&text[start..line.end], start, format).map_err(|what| refuse(index + 1, what))?)
+                let row = Detail::parse(&text[start..line.end], start, format, &mut unread);
+                Some(row.map_err(|what| refuse(index + 1, what))?)
             } else {
                 None
             };
@@ -349,7 +595,7 @@ impl List {
             let stars = || if a.on_board { std::cmp::Ordering::Equal } else { b.stars.cmp(&a.stars) };
             b.day.cmp(&a.day).then(a.last_rank.cmp(&b.last_rank)).then_with(stars)
         });
-        Ok(List { dated: format >= 2, enriched: format == 3, text, lower, rows, days, index: Default::default() })
+        Ok(List { format, unread, text, lower, rows, days, index: Default::default() })
     }
 
     #[cfg(test)]
@@ -393,6 +639,9 @@ impl List {
             headline: row.detail.as_ref().map_or("", |d| text(&d.headline)),
             summary: row.detail.as_ref().map_or("", |d| text(&d.summary)),
             how: row.detail.as_ref().map_or("", |d| text(&d.how)),
+            phrases: Names(row.detail.as_ref().map_or("", |d| text(&d.phrases))),
+            integrates_with: Names(row.detail.as_ref().map_or("", |d| text(&d.integrates_with))),
+            built_on: Names(row.detail.as_ref().map_or("", |d| text(&d.built_on))),
             on_board: row.on_board,
             full_name: text(&row.full_name),
             language: text(&row.language),
@@ -647,7 +896,7 @@ mod tests {
     #[test]
     fn parses_format_3_and_its_established_rows_without_board_figures() {
         let list = parse(&format!("{V3}{SMALLER}{STAPLE}{BOARD}")).unwrap();
-        assert!(list.dated && list.enriched);
+        assert_eq!(list.format, 3);
         let order: Vec<&str> = list.repos().map(|repo| repo.full_name).collect();
         assert_eq!(order, ["a/board", "e/staple", "e/smaller"], "board rows first, then established ones by stars");
         let board = named(&list, "a/board");
@@ -659,7 +908,7 @@ mod tests {
         );
         assert_eq!(detail.platforms, ["linux", "macos"]);
         assert_eq!(
-            (detail.alternatives.as_slice(), detail.phrases.as_slice()),
+            (detail.alternatives.as_slice(), board.phrases.list().as_slice()),
             (&["Make".to_string()][..], &["task runner".to_string()][..])
         );
         assert_eq!(board.how, "Reads a YAML file.");
@@ -706,6 +955,105 @@ mod tests {
         assert_eq!(line_of(parse(&without)), 2, "format 3 needs its eight columns");
         // The board list never holds an established row: its board fields must be read.
         assert_eq!(line_of(parse(&format!("{FIXTURE}e/staple\tGo\t45000\t\t\t\tA staple.\n"))), 8);
+    }
+
+    const V4: &str = "# rising-repos catalogue, format 4\nfull_name\tlanguage\tstars\tlast_board_day\tlast_rank\thistory\tdescription\tgithub_id\theadline\ttopics\tlicense\tpushed_at\tgained_1_day\trecent_forks\twhat_it_is\tcreated_at\tstar_band\tsource\tarchived\treadme_language\tkind\tplatforms\talternatives_to\tsearch_phrases\thow\tai_addon\tai_clients\tllm_providers\tintegrates_with\tbuilt_on\trequirements\tdata_locality\tcommercial_model\tpaper_implementation\tmaturity\tmodalities\taudience\n";
+
+    /// A format 3 `row` with format 4's twelve columns after it.
+    fn adopting(row: &str, columns: [&str; 12]) -> String {
+        format!("{}\t{}\n", row.trim_end_matches('\n'), columns.join("\t"))
+    }
+
+    const FULL: [&str; 12] = [
+        "mcp-server",
+        r#"["cursor","claude-code"]"#,
+        r#"["ollama"]"#,
+        r#"["GitHub","VS Code"]"#,
+        r#"["FFmpeg"]"#,
+        r#"["api-key"]"#,
+        "local-optional",
+        "open-core",
+        "official",
+        "beta",
+        r#"{"inputs":["text","image"],"outputs":["code"]}"#,
+        r#"["developers"]"#,
+    ];
+
+    #[test]
+    fn parses_format_4_and_what_each_repository_plugs_into_and_needs() {
+        let list = parse(&format!("{V4}{}{}", adopting(BOARD, FULL), adopting(STAPLE, [""; 12]))).unwrap();
+        assert_eq!(list.format, 4);
+        let board = named(&list, "a/board");
+        let detail = board.detail.unwrap();
+        let found = &detail.adoption;
+        assert_eq!(
+            (found.ai_addon, found.data_locality, found.commercial_model, found.paper_implementation, found.maturity),
+            (Some("mcp-server"), Some("local-optional"), Some("open-core"), Some("official"), Some("beta"))
+        );
+        let names = |of, bits| super::named(of, bits).collect::<Vec<_>>();
+        assert_eq!(names(&AI_CLIENTS, found.ai_clients), ["claude-code", "cursor"], "in the contract's order");
+        assert_eq!(names(&LLM_PROVIDERS, found.llm_providers), ["ollama"]);
+        assert_eq!(names(&REQUIREMENTS, found.requirements.unwrap()), ["api-key"]);
+        assert_eq!((names(&MODALITIES, found.inputs), names(&MODALITIES, found.outputs)), (vec!["text", "image"], vec!["code"]));
+        assert_eq!(names(&AUDIENCES, found.audience), ["developers"]);
+        assert_eq!((board.integrates_with.list(), board.built_on.list()), (vec!["GitHub".into(), "VS Code".into()], vec!["FFmpeg".to_string()]));
+        assert!(detail.keywords.ends_with("\treads a yaml file.\tgithub vs code\tffmpeg"), "{}", detail.keywords);
+        // The columns of format 3 are read where they were.
+        assert_eq!((board.how, board.summary, detail.kind), ("Reads a YAML file.", "Runs builds.", Some("cli")));
+        assert_eq!(named(&list, "e/staple").detail.unwrap().adoption, Adoption::default(), "an older summary leaves them empty");
+        assert!(list.unread.is_empty());
+    }
+
+    #[test]
+    fn an_empty_list_of_requirements_says_none_and_an_empty_column_says_nothing() {
+        let needs = |field: &str| {
+            let mut columns = [""; 12];
+            columns[5] = field;
+            let list = parse(&format!("{V4}{}", adopting(BOARD, columns))).unwrap();
+            let found = named(&list, "a/board").detail.unwrap().adoption.requirements;
+            found
+        };
+        assert_eq!(needs(""), None);
+        assert_eq!(needs("[]"), Some(0));
+        assert_eq!(needs(r#"["gpu"]"#), Some(0b100));
+        assert_eq!(needs(r#"["a-new-need"]"#), None, "a need this service cannot name is never read as no need");
+    }
+
+    #[test]
+    fn a_value_the_pipeline_adds_later_is_left_out_and_noted_and_the_catalogue_is_still_read() {
+        let mut columns = FULL;
+        columns[0] = "robot-hand";
+        columns[1] = r#"["codex","some-new-editor"]"#;
+        let list = parse(&format!("{V4}{}", adopting(BOARD, columns))).unwrap();
+        let found = &named(&list, "a/board").detail.unwrap().adoption;
+        assert_eq!(found.ai_addon, None);
+        assert_eq!(super::named(&AI_CLIENTS, found.ai_clients).collect::<Vec<_>>(), ["codex"]);
+        assert_eq!(list.unread, ["ai_addon robot-hand", "ai_clients some-new-editor"]);
+    }
+
+    #[test]
+    fn format_4_refuses_a_column_that_is_not_written_as_its_contract_says() {
+        for (at, bad) in [
+            (0, "MCP server"),
+            (1, "cursor"),
+            (1, "[1]"),
+            (1, r#"["Cursor!"]"#),
+            (3, "GitHub"),
+            (5, r#"[""]"#),
+            (9, r#"["beta"]"#),
+            (10, r#"["text"]"#),
+            (10, r#"{"inputs":["text"]}"#),
+            (10, r#"{"inputs":[],"outputs":[],"other":[]}"#),
+        ] {
+            let mut columns = FULL;
+            columns[at] = bad;
+            let text = format!("{V4}{}{}", adopting(BOARD, FULL), adopting(BOARD, columns));
+            assert_eq!(line_of(parse(&text)), 4, "{} {bad}", ADOPTION[at]);
+        }
+        assert_eq!(line_of(parse(&format!("{V4}{BOARD}"))), 3, "a format 3 row under a format 4 header");
+        assert_eq!(line_of(parse(&format!("{V3}{}", adopting(BOARD, FULL)))), 3, "a format 4 row under a format 3 header");
+        assert_eq!(line_of(parse(&V4.replacen("format 4", "format 3", 1))), 2);
+        assert_eq!(line_of(parse(&V4.replacen("format 4", "format 5", 1))), 1);
     }
 
     #[test]

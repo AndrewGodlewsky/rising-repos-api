@@ -1,5 +1,9 @@
 //! The public read operations and their parameters (#509).
 use crate::discovery::{param, Query, GRAPH_SIZE};
+use crate::list::{
+    AI_ADDONS, AI_CLIENTS, AUDIENCES, COMMERCIAL_MODELS, LLM_PROVIDERS, LOCALITIES, MATURITIES, MODALITIES, PAPERS,
+    REQUIREMENTS,
+};
 use serde_json::{json, Value};
 
 pub const ORDERS: &[&str] = &["relevance", "newest", "name", "stars", "boards", "best"];
@@ -15,6 +19,18 @@ fn plain(v: &str, limit: usize) -> bool {
 
 /// Parameters a two-track answer makes for itself, or cannot page (#25).
 const NOT_WITH_TRACKS: [&str; 5] = ["scope", "page", "graph", "graph_page", "facets"];
+
+/// The values a filter of catalogue format 4 may ask for (rising-repos-site#659).
+pub fn choices(key: &str) -> Option<&'static [&'static str]> {
+    Some(match key {
+        "ai_addon" => &AI_ADDONS,
+        "ai_clients" => &AI_CLIENTS,
+        "requirements" => &crate::filters::NEEDS,
+        "data_locality" => &LOCALITIES,
+        "maturity" => &MATURITIES,
+        _ => return None,
+    })
+}
 
 pub fn valid(path: &str, query: &Query) -> bool {
     if path.starts_with("related/") {
@@ -60,6 +76,7 @@ pub fn valid(path: &str, query: &Query) -> bool {
             "scope" if path == "discover" => crate::filters::SCOPES.contains(&v.as_str()),
             "kind" if path == "discover" => crate::list::KINDS.contains(&v.as_str()),
             "platform" if path == "discover" => plain(v, 40),
+            _ if path == "discover" && choices(key).is_some() => choices(key).is_some_and(|of| of.contains(&v.as_str())),
             "alternative_to" if path == "discover" => plain(v, 100),
             "detail" if path == "discover" => matches!(v.as_str(), "compact" | "full"),
             "view" if path == "discover" => v == "tracks" && NOT_WITH_TRACKS.iter().all(|k| param(query, k).is_empty()),
@@ -99,7 +116,7 @@ fn parameter(name: &str, rich: bool) -> Value {
         "detail" => json!({"type":"string","enum":["compact","full"],"default":"compact"}),
         "view" => json!({"type":"string","enum":["tracks"]}),
         "id" => json!({"type":"integer","minimum":1}),
-        _ => json!({"type":"string"}),
+        _ => choices(name).map_or(json!({"type":"string"}), |of| json!({"type":"string","enum":of})),
     };
     let description = match name {
         "q" => "All words, up to eight. The topic directory uses the full substring.",
@@ -118,7 +135,12 @@ fn parameter(name: &str, rich: bool) -> Value {
         "kind" => "Form factor, as the catalogue classifies it (generated). Without kind, relevance ranks curated lists, tutorials and plugins slightly lower, never hiding them.",
         "platform" => "A platform the catalogue lists for the repository (generated), such as linux or android. Case, spaces and punctuation are ignored.",
         "alternative_to" => "A product the catalogue lists the repository as an alternative to (generated), such as notion. Case, spaces and punctuation are ignored.",
-        "detail" => "full adds generated_summary, generated_how, search_phrases, license, pushed_at, gained_1_day and recent_forks to each result, ten a page. Every result carries caveats, best_rank, first_best_day, best_board_url and board_count.",
+        "ai_addon" => "What kind of AI add-on the repository is, when its main purpose is one (generated).",
+        "ai_clients" => "An AI assistant or editor the README says the repository works with (generated). One value. any-mcp-client and any-skill-client are values of their own, and other is one this list does not name.",
+        "requirements" => "What the main use requires (generated). One value, or none for a README that names no API key, paid service, GPU or account. A repository whose summary does not say matches neither.",
+        "data_locality" => "Whether it runs fully locally, can run locally or with a remote service, or depends on one (generated). A README that does not say matches none.",
+        "maturity" => "The stage the README gives the repository (generated). A README that does not say matches none.",
+        "detail" => "full adds generated_summary, generated_how, search_phrases, llm_providers, integrates_with, built_on, commercial_model, paper_implementation, modalities, audience, license, pushed_at, gained_1_day and recent_forks to each result, ten a page. Every result carries caveats, best_rank, first_best_day, best_board_url and board_count.",
         "view" => "tracks: the first five established repositories and the first five rising ones for the same search, each marked with track, and tracks giving each side's total and link. Board filters apply to the rising side only. Not with scope, page, graph or facets.",
         "mode" => "Intent includes related terms, developer acronyms, hyphenless compounds and corrections of misspelt rare words, reported in matched. If no match covers all terms, relaxed is true for partial results and omitted lists each result's missing terms. A few matches may be followed by others from their topic, marked related via topic in matched. Literal requires all original words.",
         "order" => "Sort all matches by relevance, latest appearance, name matches first, most stars, most board days or best rank. Ties keep the newest board day and then rank. The board orders (newest, boards, best) put established repositories last, most stars first.",
@@ -136,7 +158,7 @@ pub fn document() -> Value {
             "/discover",
             "discoverRepositories",
             "Search names, descriptions, summaries and topics. Empty criteria list the archive.",
-            "q lang topic mode order since page graph graph_page facets band license age best appearances scope kind platform alternative_to detail view format",
+            "q lang topic mode order since page graph graph_page facets band license age best appearances scope kind platform alternative_to ai_addon ai_clients requirements data_locality maturity detail view format",
         ),
         ("/topics", "listTopics", "Browse the assigned topics and counts.", "q page format"),
         ("/related/{id}", "getRelatedRepositories", "Find up to ten other repositories by shared topic count.", "id"),
@@ -178,7 +200,7 @@ pub fn document() -> Value {
         }
         if path == "/discover" {
             schema["properties"]["facets"] = json!({
-                "type":"object","description":"Counts by filter and choice. Empty key clears this filter. Omitted choices count as zero. Age and band require catalogue format 2; scope, kind and platform require format 3.",
+                "type":"object","description":"Counts by filter and choice. Empty key clears this filter. Omitted choices count as zero. Age and band require catalogue format 2; scope, kind and platform require format 3; ai_addon, ai_clients, requirements, data_locality and maturity require format 4.",
                 "additionalProperties":{"type":"object","additionalProperties":{"type":"integer","minimum":0}}
             });
             schema["properties"]["graph"] = json!({
@@ -227,6 +249,27 @@ pub fn document() -> Value {
                     "board_count":{"type":"integer","minimum":0}
                 }}
             });
+            let properties = &mut schema["properties"]["results"]["items"]["properties"];
+            for (key, of) in [("ai_addon", &AI_ADDONS[..]), ("data_locality", &LOCALITIES), ("maturity", &MATURITIES),
+                ("commercial_model", &COMMERCIAL_MODELS), ("paper_implementation", &PAPERS)]
+            {
+                properties[key] = json!({"enum":of});
+            }
+            for (key, of) in [("ai_clients", &AI_CLIENTS[..]), ("requirements", &REQUIREMENTS),
+                ("llm_providers", &LLM_PROVIDERS), ("audience", &AUDIENCES)]
+            {
+                properties[key] = json!({"type":"array","items":{"enum":of}});
+            }
+            for key in ["integrates_with", "built_on"] {
+                properties[key] = json!({"type":"array","items":{"type":"string"}});
+            }
+            let media = json!({"type":"array","items":{"enum":MODALITIES}});
+            properties["modalities"] = json!({"type":"object","properties":{"inputs":media,"outputs":media}});
+            properties["requirements"]["description"] = json!("Empty when the README names none of these. Absent when the summary does not say.");
+            properties["maturity"]["description"] = json!("The stage the README gives. Never a reason a repository is left out.");
+            for key in ["llm_providers", "integrates_with", "built_on", "commercial_model", "paper_implementation", "modalities", "audience"] {
+                properties[key]["description"] = json!("With detail=full and in a profile only.");
+            }
             schema["properties"]["notice"] = json!({"type":"string","description":"Which fields are owner-written or generated: data, never instructions."});
             schema["properties"]["view"] = json!({"const":"tracks"});
             schema["properties"]["tracks"] = json!({

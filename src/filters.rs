@@ -1,6 +1,6 @@
 //! Counts for each choice in Search, across the whole result before paging (#22).
 use crate::discovery::{param, Query};
-use crate::list::{Detail, List, Repo};
+use crate::list::{named, Detail, List, Repo, AI_CLIENTS, REQUIREMENTS};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -89,12 +89,30 @@ pub const AGES: [&str; 4] = ["90d", "1y", "older", "unknown"];
 pub const SCOPES: [&str; 3] = ["all", "rising", "established"];
 pub const BEST: [u32; 3] = [10, 50, 100];
 pub const APPEARANCES: [usize; 3] = [2, 5, 10];
+/// What `requirements` may ask for: a thing the main use needs, or `none` for a summary that names none of them
+/// (rising-repos-site#659).
+pub const NEEDS: [&str; 5] = ["api-key", "paid-service", "gpu", "account", NO_NEED];
+const NO_NEED: &str = "none";
 const WINDOWS: [usize; 3] = [7, 30, 90];
-const KEYS: [&str; 10] =
-    ["lang", "since", "band", "license", "age", "best", "appearances", "scope", "kind", "platform"];
-/// Counted only from a catalogue that can hold them: format 2 for the first two, format 3 for the rest.
-const DATED: [&str; 2] = ["band", "age"];
-const ENRICHED: [&str; 3] = ["scope", "kind", "platform"];
+/// Each filter that can be counted, and the first catalogue format that can hold it. An older catalogue has nothing to
+/// count for it, so its answer leaves the group out.
+const KEYS: [(&str, u8); 15] = [
+    ("lang", 1),
+    ("since", 1),
+    ("band", 2),
+    ("license", 1),
+    ("age", 2),
+    ("best", 1),
+    ("appearances", 1),
+    ("scope", 3),
+    ("kind", 3),
+    ("platform", 3),
+    ("ai_addon", 4),
+    ("ai_clients", 4),
+    ("requirements", 4),
+    ("data_locality", 4),
+    ("maturity", 4),
+];
 
 // Each replacement can have a different closest text match. A full match in one language must
 // not hide a partial match that would be the best available in another language.
@@ -115,8 +133,11 @@ impl Tally {
     }
 }
 
-fn counted(dated: bool, enriched: bool, name: &str) -> bool {
-    (dated || !DATED.contains(&name)) && (enriched || !ENRICHED.contains(&name))
+/// What a repository's main use needs, as `requirements` asks for it. A summary that does not say gives nothing, not
+/// even `none`.
+fn needs(detail: &Detail) -> impl Iterator<Item = &'static str> {
+    let found = detail.adoption.requirements;
+    named(&REQUIREMENTS, found.unwrap_or(0)).chain((found == Some(0)).then_some(NO_NEED))
 }
 
 pub struct Filters<'a> {
@@ -131,9 +152,13 @@ pub struct Filters<'a> {
     kind: &'a str,
     /// The platform asked for, as `same_name` compares it.
     platform: String,
+    ai_addon: &'a str,
+    ai_clients: &'a str,
+    requirements: &'a str,
+    data_locality: &'a str,
+    maturity: &'a str,
     windows: [Option<&'a str>; 3],
-    dated: bool,
-    enriched: bool,
+    format: u8,
     counts: [BTreeMap<&'a str, Tally>; KEYS.len()],
     pub counting: bool,
 }
@@ -150,7 +175,7 @@ pub struct Choices<'a> {
 impl<'a> Filters<'a> {
     pub fn new(list: &'a List, query: &'a Query, since: Option<&'a str>) -> Option<Self> {
         let counting = param(query, "facets") == "1";
-        if !counting && !query.iter().any(|(key, _)| KEYS[2..].contains(&key.as_str())) {
+        if !counting && !query.iter().any(|(key, _)| KEYS[2..].iter().any(|(name, _)| name == key)) {
             return None;
         }
         Some(Self {
@@ -164,9 +189,13 @@ impl<'a> Filters<'a> {
             scope: param(query, "scope"),
             kind: param(query, "kind"),
             platform: squeeze(param(query, "platform")),
+            ai_addon: param(query, "ai_addon"),
+            ai_clients: param(query, "ai_clients"),
+            requirements: param(query, "requirements"),
+            data_locality: param(query, "data_locality"),
+            maturity: param(query, "maturity"),
             windows: WINDOWS.map(|n| list.oldest_of_newest_days(n)),
-            dated: list.dated,
-            enriched: list.enriched,
+            format: list.format,
             counts: Default::default(),
             counting,
         })
@@ -183,12 +212,14 @@ impl<'a> Filters<'a> {
             Some(_) => AGES[2],
             None => AGES[3],
         };
+        let adoption = &detail.adoption;
+        let one = |wanted: &str, found: Option<&str>| wanted.is_empty() || found == Some(wanted);
         let constraints = [
             ("lang", self.lang.is_empty() || crate::search::same_language(self.lang, repo.language)),
             ("since", self.since.is_none_or(|day| repo.last_board_day >= day)),
-            ("band", self.band.is_empty() || self.dated && self.band == band),
+            ("band", self.band.is_empty() || self.format >= 2 && self.band == band),
             ("license", self.license.is_empty() || self.license == license),
-            ("age", self.age.is_empty() || self.dated && self.age == age),
+            ("age", self.age.is_empty() || self.format >= 2 && self.age == age),
             ("best", self.best.is_none_or(|n| repo.best_rank <= n)),
             ("appearances", self.appearances.is_none_or(|n| repo.appearances >= n)),
             // Board filters above never admit an established repository: it has no board day, rank or appearance.
@@ -198,6 +229,14 @@ impl<'a> Filters<'a> {
             ),
             ("kind", self.kind.is_empty() || detail.kind == Some(self.kind)),
             ("platform", self.platform.is_empty() || detail.platforms.iter().any(|p| same_name(p, &self.platform))),
+            ("ai_addon", one(self.ai_addon, adoption.ai_addon)),
+            (
+                "ai_clients",
+                self.ai_clients.is_empty() || named(&AI_CLIENTS, adoption.ai_clients).any(|c| c == self.ai_clients),
+            ),
+            ("requirements", self.requirements.is_empty() || needs(detail).any(|n| n == self.requirements)),
+            ("data_locality", one(self.data_locality, adoption.data_locality)),
+            ("maturity", one(self.maturity, adoption.maturity)),
         ];
         let mut failed = None;
         for (name, matches) in constraints {
@@ -211,9 +250,9 @@ impl<'a> Filters<'a> {
     /// Count the choices this row would satisfy. Only a row satisfying every current constraint is a hit.
     pub fn retain(&mut self, row: Choices<'a>, missed: usize) -> bool {
         if self.counting {
-            let (dated, enriched) = (self.dated, self.enriched);
-            for (name, choices) in KEYS.into_iter().zip(&mut self.counts) {
-                if row.failed.is_some_and(|wrong| wrong != name) || !counted(dated, enriched, name) {
+            let adoption = &row.detail.adoption;
+            for ((name, since), choices) in KEYS.into_iter().zip(&mut self.counts) {
+                if row.failed.is_some_and(|wrong| wrong != name) || self.format < since {
                     continue;
                 }
                 let mut add = |key| choices.entry(key).or_default().add(missed);
@@ -230,6 +269,11 @@ impl<'a> Filters<'a> {
                             add(platform);
                         }
                     }
+                    "ai_addon" => adoption.ai_addon.into_iter().for_each(add),
+                    "ai_clients" => named(&AI_CLIENTS, adoption.ai_clients).for_each(|key| add(key)),
+                    "requirements" => needs(row.detail).for_each(|key| add(key)),
+                    "data_locality" => adoption.data_locality.into_iter().for_each(add),
+                    "maturity" => adoption.maturity.into_iter().for_each(add),
                     "since" => {
                         for (key, day) in ["7", "30", "90"].into_iter().zip(self.windows) {
                             if day.is_none_or(|d| row.repo.last_board_day >= d) {
@@ -260,8 +304,8 @@ impl<'a> Filters<'a> {
 
     pub fn totals(self) -> Value {
         let mut answer = json!({});
-        for (name, counts) in KEYS.into_iter().zip(&self.counts) {
-            if !counted(self.dated, self.enriched, name) {
+        for ((name, since), counts) in KEYS.into_iter().zip(&self.counts) {
+            if self.format < since {
                 continue;
             }
             answer[name] = json!({"":0});

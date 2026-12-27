@@ -2,17 +2,17 @@
 //! site can publish it as several files and a manifest, `/catalogue/index.json`, that names them in order:
 //!
 //! ```json
-//! {"format": 3, "parts": ["/catalogue/part-01.tsv", "/catalogue/part-02.tsv"]}
+//! {"format": 4, "parts": ["/catalogue/part-01.tsv", "/catalogue/part-02.tsv"]}
 //! ```
 //!
-//! Each part is a whole format 3 catalogue, with both header lines, and a GitHub id is in at most one row of all of
+//! Each part is a whole catalogue in the manifest's format, 3 or 4, with both header lines, and a GitHub id is in at most one row of all of
 //! them. The service reads the parts as one catalogue, so an established repository's age is still counted on the
 //! newest board day of every part. While the site publishes no manifest, it answers 404, and the service reads
 //! `/catalogue.tsv` as before.
 
 use std::future::Future;
 
-use crate::list::{header, List, ListError, CATALOGUE_V3};
+use crate::list::{header, List, ListError, CATALOGUE_V3, CATALOGUE_V4};
 
 /// The site every part is read from: a manifest names paths on it, never an address of its own.
 pub const SITE: &str = "https://risingrepos.com";
@@ -42,8 +42,8 @@ pub fn manifest(text: &str) -> Result<Vec<String>, String> {
     let value: serde_json::Value = serde_json::from_str(text).map_err(|_| "the manifest is not JSON")?;
     let object = value.as_object().ok_or("the manifest is not a JSON object")?;
     // An integer only: 3.0 or "3" is refused.
-    if object.get("format").and_then(serde_json::Value::as_u64) != Some(3) {
-        return Err("the manifest's format is not 3".into());
+    if !matches!(object.get("format").and_then(serde_json::Value::as_u64), Some(3 | 4)) {
+        return Err("the manifest's format is not 3 or 4".into());
     }
     let parts = object.get("parts").and_then(serde_json::Value::as_array).ok_or("the manifest has no parts list")?;
     if parts.is_empty() || parts.len() > MAX_PARTS {
@@ -112,16 +112,21 @@ pub fn url(path: &str) -> String {
     format!("{SITE}{path}")
 }
 
-/// The catalogue in `parts`, in the manifest's order, read as one. A part that is not a whole format 3 catalogue, a
-/// row any part could not be read in, and a GitHub id in two rows refuse the whole catalogue.
+/// The catalogue in `parts`, in the manifest's order, read as one, in the format the first part says. A part that is not
+/// a whole catalogue in that format, a row any part could not be read in, and a GitHub id in two rows refuse the whole
+/// catalogue.
 ///
 /// The rows are copied into one text, as the list keeps places in one text. Each part is let go once copied, so the
 /// parts and the text together never hold more than the parts did and the largest part again.
 pub fn read(parts: Vec<String>) -> Result<List, ListError> {
-    let first = format!("{CATALOGUE_V3}\n{}\n", header(3));
+    // Format 3 is what the site published before rising-repos-site#659, and is what a part in no known format is
+    // held to, so that it is refused on its first line.
+    let newer = parts.first().and_then(|part| part.lines().next()) == Some(CATALOGUE_V4);
+    let opening = if newer { [CATALOGUE_V4.to_string(), header(4)] } else { [CATALOGUE_V3.to_string(), header(3)] };
+    let first = format!("{}\n{}\n", opening[0], opening[1]);
     let mut rows = Vec::with_capacity(parts.len());
     for (at, part) in parts.iter().enumerate() {
-        rows.push(rows_of(part).map_err(|(line, what)| ListError { part: Some(at + 1), line, what })?);
+        rows.push(rows_of(part, &opening).map_err(|(line, what)| ListError { part: Some(at + 1), line, what })?);
     }
     let size = first.len() + parts.iter().zip(&rows).map(|(part, from)| part.len() - from + 1).sum::<usize>();
     let mut text = String::with_capacity(size);
@@ -147,16 +152,17 @@ pub fn read(parts: Vec<String>) -> Result<List, ListError> {
     })
 }
 
-/// Where the rows of `part` begin, after its two header lines, or the line, counted from 1, that is not as format 3
-/// writes it.
-fn rows_of(part: &str) -> Result<usize, (usize, String)> {
+/// Where the rows of `part` begin, after its two header lines, or the line, counted from 1, that is not the one
+/// `opening` gives.
+fn rows_of(part: &str, opening: &[String; 2]) -> Result<usize, (usize, String)> {
     let mut from = 0;
-    for (line, expected) in [(1, CATALOGUE_V3.to_string()), (2, header(3))] {
+    for (line, expected) in opening.iter().enumerate().map(|(at, expected)| (at + 1, expected)) {
         let end = part[from..].find('\n').map(|at| from + at);
         let found = &part[from..end.unwrap_or(part.len())];
         if found.strip_suffix('\r').unwrap_or(found) != expected {
-            let what = if line == 1 { "the part is not a format 3 catalogue" } else { "unexpected field names" };
-            return Err((line, what.into()));
+            let what =
+                if line == 1 { format!("the part does not say {expected:?}") } else { "unexpected field names".into() };
+            return Err((line, what));
         }
         from = end.map_or(part.len(), |at| at + 1);
     }
@@ -209,7 +215,7 @@ pub mod tests {
     #[test]
     fn parts_are_read_as_one_catalogue_in_its_own_order() {
         let list = read(parts()).unwrap();
-        assert!(list.dated && list.enriched);
+        assert_eq!(list.format, 3);
         assert_eq!(
             names(&list),
             ["c/top", "b/newest", "a/earlier", "e/bigger", "e/old"],
@@ -222,6 +228,27 @@ pub mod tests {
         let one = List::parse(whole).unwrap();
         assert!(list.repos().eq(one.repos()), "the parts read exactly as the one file they were cut from");
         assert_eq!(list.oldest_of_newest_days(3), Some("2026-11-01"));
+    }
+
+    /// `part`, a format 3 catalogue, as format 4 writes it, with each row's new columns empty.
+    fn newer(part: &str) -> String {
+        let rows: String = part.lines().skip(2).map(|row| format!("{row}{}\n", "\t".repeat(12))).collect();
+        format!("{CATALOGUE_V4}\n{}\n{rows}", header(4))
+    }
+
+    #[test]
+    fn parts_in_format_4_are_read_as_one_and_never_beside_parts_in_format_3() {
+        let four: Vec<String> = parts().iter().map(|part| newer(part)).collect();
+        let list = read(four.clone()).unwrap();
+        assert_eq!(list.format, 4);
+        assert_eq!(names(&list), names(&read(parts()).unwrap()));
+        let mixed = |first: &str, second: &str| {
+            let error = read(vec![first.into(), second.into()]).err().unwrap();
+            (error.part, error.line)
+        };
+        assert_eq!(mixed(&four[0], &parts()[1]), (Some(2), 1));
+        assert_eq!(mixed(&parts()[0], &four[1]), (Some(2), 1));
+        assert_eq!(manifest(r#"{"format":4,"parts":["/catalogue/part-01.tsv"]}"#).unwrap(), ["/catalogue/part-01.tsv"]);
     }
 
     #[test]
@@ -381,7 +408,7 @@ pub mod tests {
             (r#"["/catalogue/part-01.tsv"]"#.to_string(), "not an object"),
             (r#"{"parts":["/catalogue/part-01.tsv"]}"#.to_string(), "no format"),
             (r#"{"format":2,"parts":["/catalogue/part-01.tsv"]}"#.to_string(), "format 2"),
-            (r#"{"format":4,"parts":["/catalogue/part-01.tsv"]}"#.to_string(), "format 4"),
+            (r#"{"format":5,"parts":["/catalogue/part-01.tsv"]}"#.to_string(), "format 5"),
             (r#"{"format":"3","parts":["/catalogue/part-01.tsv"]}"#.to_string(), "format as text"),
             (r#"{"format":3.0,"parts":["/catalogue/part-01.tsv"]}"#.to_string(), "format as a float"),
             (r#"{"format":3}"#.to_string(), "no parts"),

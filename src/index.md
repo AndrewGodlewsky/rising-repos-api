@@ -48,7 +48,14 @@ appearances only match board entries. kind (library, cli, self-hosted-app,
 desktop-app, mobile-app, framework, plugin-or-extension, model-or-weights,
 curated-list, tutorial-or-book, template, other), platform and
 alternative_to narrow by what a project is, runs on and replaces, where the
-catalogue says.
+catalogue says. So do ai_addon (mcp-server, agent-skill, skill-hub, workflow,
+agent-config, assistant-addon, assistant, other), ai_clients (claude-code,
+cursor and others in the OpenAPI description), requirements (api-key,
+paid-service, gpu, account, or none for a README that names none of them),
+data_locality (local-only, local-optional, cloud-required) and maturity
+(announced, experimental, beta, stable, unmaintained, moved). Each takes one
+value. A summary that does not say matches none of them, so a missing field
+is not a no.
 detail=full puts each summary, how it works, licence and last push in the
 result, ten a page. caveats on every result give push recency, licence
 category, archived, README language and board persistence, read from the

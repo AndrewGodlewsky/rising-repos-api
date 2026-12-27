@@ -1322,13 +1322,164 @@ fn every_discovery_answer_says_which_text_is_data() {
     );
 }
 
+/// `enriched` as format 4 writes it (rising-repos-site#659), each repository with what its summary says of its use: an
+/// MCP server, an app that needs a GPU, one that needs nothing, and three whose summaries say nothing.
+fn adopted() -> List {
+    let said = [
+        ("b/cli-board", r#"mcp-server	["claude-code","cursor"]	["ollama"]	["GitHub","Grafana"]	["FFmpeg"]	["api-key","account"]	cloud-required	open-core	official	beta	{"inputs":["text"],"outputs":["code"]}	["developers"]"#),
+        ("b/app-board", r#"	[]	[]	[]	[]	["gpu"]	local-only			unmaintained	{"inputs":[],"outputs":[]}	["end-users"]"#),
+        ("e/notes-staple", r#"agent-skill	["cursor"]	[]	[]	[]	[]	local-only			beta	{"inputs":[],"outputs":[]}	["end-users"]"#),
+    ];
+    let names = "ai_addon\tai_clients\tllm_providers\tintegrates_with\tbuilt_on\trequirements\tdata_locality\tcommercial_model\tpaper_implementation\tmaturity\tmodalities\taudience";
+    let mut text = format!("{}\t{names}\n", HEADER_3.trim_end().replace("format 3", "format 4"));
+    for row in enriched().text().lines().skip(2) {
+        let name = row.split('\t').next().unwrap();
+        let columns = said.iter().find(|(of, _)| *of == name).map_or("\t".repeat(11), |(_, columns)| columns.to_string());
+        text.push_str(&format!("{row}\t{columns}\n"));
+    }
+    List::parse(text).unwrap()
+}
+
+#[test]
+fn a_reader_can_filter_by_what_a_repository_plugs_into_and_needs_and_count_each_choice() {
+    let list = adopted();
+    let found = |pairs: &[(&str, &str)]| {
+        let q = query(pairs);
+        assert!(contract::valid("discover", &q), "{pairs:?}");
+        names(&discover(&list, &q)).into_iter().map(str::to_string).collect::<Vec<_>>()
+    };
+    assert_eq!(found(&[("ai_addon", "mcp-server")]), ["b/cli-board"]);
+    assert_eq!(found(&[("ai_clients", "cursor")]), ["b/cli-board", "e/notes-staple"]);
+    assert_eq!(found(&[("requirements", "account")]), ["b/cli-board"]);
+    assert_eq!(found(&[("requirements", "none")]), ["e/notes-staple"], "a summary that does not say is not a none");
+    assert_eq!(found(&[("data_locality", "local-only")]), ["b/app-board", "e/notes-staple"]);
+    assert_eq!(found(&[("maturity", "unmaintained")]), ["b/app-board"]);
+    assert_eq!(found(&[("maturity", "beta"), ("ai_addon", "agent-skill")]), ["e/notes-staple"]);
+    let counted = discover(&list, &query(&[("format", "json"), ("facets", "1"), ("ai_clients", "cursor")]));
+    assert_eq!(counted["total"], 2);
+    let facets = &counted["facets"];
+    assert_eq!(facets["ai_clients"], json!({"":6,"claude-code":1,"cursor":2}));
+    assert_eq!(facets["ai_addon"], json!({"":2,"agent-skill":1,"mcp-server":1}));
+    assert_eq!(facets["requirements"], json!({"":2,"account":1,"api-key":1,"none":1}));
+    assert_eq!(facets["data_locality"], json!({"":2,"cloud-required":1,"local-only":1}));
+    assert_eq!(facets["maturity"], json!({"":2,"beta":2}));
+    for (key, bad) in [
+        ("ai_addon", "mcp"),
+        ("ai_clients", "Cursor"),
+        ("ai_clients", ""),
+        ("requirements", "nothing"),
+        ("data_locality", "local"),
+        ("maturity", "alpha"),
+        ("integrates_with", "GitHub"),
+    ] {
+        assert!(!contract::valid("discover", &query(&[(key, bad)])), "{key}={bad:?}");
+    }
+    assert!(!contract::valid("topics", &query(&[("ai_addon", "mcp-server")])));
+    // An empty answer offers the search without the new filter too.
+    let none = discover(&list, &query(&[("ai_addon", "workflow")]));
+    assert_eq!(none["guide"]["wider"], json!([{"without":"ai_addon=workflow","url":"https://risingrepos.com/api/discover"}]));
+}
+
+#[test]
+fn a_catalogue_in_format_3_answers_as_before_and_counts_none_of_the_new_choices() {
+    let list = enriched();
+    let old = discover(&list, &query(&[("format", "json"), ("facets", "1")]));
+    let groups: Vec<&str> = old["facets"].as_object().unwrap().keys().map(String::as_str).collect();
+    assert_eq!(groups, ["age", "appearances", "band", "best", "kind", "lang", "license", "platform", "scope", "since"]);
+    assert_eq!(discover(&list, &query(&[("ai_addon", "mcp-server")]))["total"], 0);
+    // The same repositories in format 4, for a summary that says nothing new, give the same record.
+    let (old, new) = (profile(&list, "e/old-make").unwrap(), profile(&adopted(), "e/old-make").unwrap());
+    assert_eq!(old, new);
+}
+
+#[test]
+fn a_result_shows_its_maturity_and_what_it_needs_and_full_detail_the_rest() {
+    let list = adopted();
+    let compact = discover(&list, &[]);
+    assert_eq!(compact["total"], 6, "no stage leaves a repository out");
+    let row = find(&compact, "b/cli-board");
+    assert_eq!(
+        (&row["ai_addon"], &row["ai_clients"], &row["requirements"], &row["data_locality"], &row["maturity"]),
+        (
+            &json!("mcp-server"),
+            &json!(["claude-code", "cursor"]),
+            &json!(["api-key", "account"]),
+            &json!("cloud-required"),
+            &json!("beta")
+        )
+    );
+    assert!(row.get("integrates_with").is_none() && row.get("audience").is_none());
+    assert_eq!(find(&compact, "e/notes-staple")["requirements"], json!([]));
+    assert!(find(&compact, "e/old-make").get("requirements").is_none());
+    let full = discover(&list, &query(&[("detail", "full")]));
+    let row = find(&full, "b/cli-board");
+    assert_eq!(
+        (&row["llm_providers"], &row["integrates_with"], &row["built_on"], &row["audience"]),
+        (&json!(["ollama"]), &json!(["GitHub", "Grafana"]), &json!(["FFmpeg"]), &json!(["developers"]))
+    );
+    assert_eq!((&row["commercial_model"], &row["paper_implementation"]), (&json!("open-core"), &json!("official")));
+    assert_eq!(row["modalities"], json!({"inputs":["text"],"outputs":["code"]}));
+    assert!(find(&full, "b/app-board").get("modalities").is_none(), "two empty lists say nothing");
+    let page = views::render("discover", &[], &compact).0;
+    let line = "Maturity beta · AI add-on mcp-server · Works with claude-code, cursor · Requires api-key, account · Runs cloud-required (generated)";
+    assert!(page.contains(line), "{page}");
+    assert!(page.contains("Maturity unmaintained · Requires gpu · Runs local-only (generated)"), "{page}");
+    assert!(page.contains("Requires none named"), "{page}");
+    let kept = query(&[("format", "html"), ("ai_clients", "cursor")]);
+    let form = views::render("discover", &kept, &discover(&list, &kept)).0;
+    assert!(form.contains(r#"<input type="hidden" name="ai_clients" value="cursor">"#), "{form}");
+}
+
+#[test]
+fn the_products_a_repository_plugs_into_and_is_built_on_are_searched_and_named() {
+    let list = adopted();
+    for (word, source) in [("grafana", "integrations"), ("ffmpeg", "built on")] {
+        for mode in ["intent", "literal"] {
+            let answer = discover(&list, &query(&[("q", word), ("mode", mode), ("order", "stars")]));
+            assert_eq!(names(&answer), ["b/cli-board"], "{mode} {word}");
+            assert_eq!(matched(&answer, "b/cli-board"), [format!("{word} in {source}")], "{mode}");
+        }
+        assert_eq!(discover(&enriched(), &q(word))["total"], 0, "{word}");
+    }
+    // It plugs into Grafana, and says nothing of replacing it, whatever else it is an alternative to.
+    let text = list.text().replace("Runs builds.", "Runs builds, an alternative to Make.");
+    let list = List::parse(text).unwrap();
+    assert_eq!(names(&discover(&list, &q("make alternative")))[0], "b/cli-board");
+    assert_eq!(discover(&list, &q("grafana alternative"))["total"], 0);
+}
+
+#[test]
+fn the_tool_and_the_schema_offer_exactly_the_values_the_filters_take() {
+    let list = adopted();
+    let call = |args| crate::mcp::call(&json!({"id":7,"params":{"name":"search_repositories","arguments":args}}), Some(&list));
+    let found = call(json!({"ai_addon":"mcp-server","ai_clients":"cursor","requirements":"api-key","data_locality":"cloud-required","maturity":"beta"}));
+    assert_eq!(names(&found["result"]["structuredContent"]), ["b/cli-board"]);
+    assert_eq!(call(json!({"requirements":"nothing"}))["error"]["code"], -32602);
+    let schema = contract::document();
+    let discover = &schema["paths"]["/discover"]["get"];
+    for key in ["ai_addon", "ai_clients", "requirements", "data_locality", "maturity"] {
+        let offered = discover["parameters"].as_array().unwrap().iter().find(|p| p["name"] == key).expect(key);
+        assert_ne!(offered["description"], key, "{key} is described");
+        for value in offered["schema"]["enum"].as_array().expect(key) {
+            assert!(contract::valid("discover", &query(&[(key, value.as_str().unwrap())])), "{key}={value}");
+        }
+    }
+    let fields = &discover["responses"]["200"]["content"]["application/json"]["schema"]["properties"]["results"]["items"]["properties"];
+    for key in crate::list::ADOPTION {
+        assert!(fields[key].is_object(), "{key} is in the results' schema");
+        assert!(NOTICE.contains(key), "{key} is named as generated text");
+    }
+}
+
 #[test]
 #[ignore = "supply a published catalogue to measure searches"]
 fn published_examples() {
     let data = std::fs::read_to_string(std::env::var("RR_CATALOGUE").unwrap()).unwrap();
     let began = std::time::Instant::now();
     let list = List::parse(data).unwrap();
-    println!("parse: {:?}", began.elapsed());
+    let (held, peak) = heap::mb();
+    println!("format {}, parse: {:?}; heap {held:.1} MB held (peak {peak:.1} MB)", list.format, began.elapsed());
+    println!("values not known: {:?}", list.unread);
     let began = std::time::Instant::now();
     list.index();
     println!("index: {:?}, {} KB", began.elapsed(), list.index().bytes() / 1024);
@@ -1362,6 +1513,15 @@ fn published_examples() {
         );
     }
     println!("index with the spelling vocabulary: {} KB", list.index().bytes() / 1024);
+    // A refresh: the list held, with its index, and the next catalogue's text just fetched.
+    let text = list.into_text();
+    let fetched = text.clone();
+    let mut cache = crate::cache::Cache::default();
+    cache.accept(text, 0.0).unwrap();
+    cache.list().unwrap().index();
+    heap::mb();
+    cache.accept(fetched, 1.0).unwrap();
+    println!("refresh: peak heap {:.1} MB", heap::mb().1);
 }
 
 /// Heap in use and its peak, for the memory budget the benchmarks below report. Tests share the allocator, so read it
@@ -1529,7 +1689,7 @@ fn format_3_benchmark() {
     let details: Vec<_> = list.repos().filter_map(|r| r.detail).collect();
     let keywords: usize = details.iter().map(|d| d.keywords.capacity()).sum();
     let lists: usize =
-        details.iter().map(|d| d.topics.len() + d.platforms.len() + d.alternatives.len() + d.phrases.len()).sum();
+        details.iter().map(|d| d.topics.len() + d.platforms.len() + d.alternatives.len()).sum();
     let list_bytes: usize = details
         .iter()
         .map(|d| {
@@ -1537,7 +1697,6 @@ fn format_3_benchmark() {
                 .iter()
                 .chain(&d.platforms)
                 .chain(&d.alternatives)
-                .chain(&d.phrases)
                 .map(|s| s.capacity())
                 .sum::<usize>()
         })
