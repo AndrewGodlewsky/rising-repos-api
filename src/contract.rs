@@ -91,6 +91,7 @@ fn parameter(name: &str, rich: bool) -> Value {
         "order" => json!({"type":"string","enum":ORDERS,"default":"relevance"}),
         "style" => json!({"type":"string","enum":["summit","switchback","plain"]}),
         "rank" => json!({"type":"string","enum":["show","hide"]}),
+        "theme" => json!({"type":"string","enum":["light","dark"],"default":"light"}),
         "scope" => json!({"type":"string","enum":crate::filters::SCOPES,"default":"all"}),
         "kind" => json!({"type":"string","enum":crate::list::KINDS}),
         "platform" => json!({"type":"string","minLength":1,"maxLength":40}),
@@ -121,6 +122,7 @@ fn parameter(name: &str, rich: bool) -> Value {
         "view" => "tracks: the first five established repositories and the first five rising ones for the same search, each marked with track, and tracks giving each side's total and link. Board filters apply to the rising side only. Not with scope, page, graph or facets.",
         "mode" => "Intent includes related terms, developer acronyms, hyphenless compounds and corrections of misspelt rare words, reported in matched. If no match covers all terms, relaxed is true for partial results and omitted lists each result's missing terms. A few matches may be followed by others from their topic, marked related via topic in matched. Literal requires all original words.",
         "order" => "Sort all matches by relevance, latest appearance, name matches first, most stars, most board days or best rank. Ties keep the newest board day and then rank. The board orders (newest, boards, best) put established repositories last, most stars first.",
+        "theme" => "dark draws the card for a dark page, in the same size and words. Any other value draws the light card.",
         "id" => "Permanent numeric GitHub repository ID.",
         _ => name,
     };
@@ -152,7 +154,7 @@ pub fn document() -> Value {
             "q lang since page format",
         ),
         ("/repo/{owner}/{name}", "getRanks", "Read all appearances of a repository.", "owner name format"),
-        ("/badge/{owner}/{name}", "getCard", "Render a README card.", "owner name style rank"),
+        ("/badge/{owner}/{name}", "getCard", "Render a README card.", "owner name style rank theme"),
         ("/go/{owner}/{name}", "openBoard", "Redirect to the best board day or the home page.", "owner name"),
     ] {
         let rich = matches!(path, "/discover" | "/topics" | "/related/{id}") || path.starts_with("/profile");

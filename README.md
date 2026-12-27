@@ -30,16 +30,21 @@ It also answers a README's card, which an owner pastes into their repository's R
   day's page with the repository's row opened, or to the site's root for a repository on no board. While the
   service holds no list, since the site could not be read, it leads to the root as well, and no browser keeps that.
 
-The card takes two optional choices (#4, rising-repos-site#333). For example,
+The card takes three optional choices (#4, rising-repos-site#333, rising-repos-site#502). For example,
 `/api/badge/magnitudedev/magnitude?style=switchback&rank=hide` draws Switchback without the number.
 
 - `style=summit` and `style=switchback` draw a mountain and give the board day the repository first reached its best
   rank. Both are 272 by 96 pixels. `style=plain` leaves out the mountain and the date and is 190 by 64 pixels.
 - `rank=show` gives the best rank on any board, however high the number. `rank=hide` leaves the number out of the
   drawing, title and accessible name. The link still leads to the same board day.
+- `theme=dark` draws the same card for a dark page: Summit by night under a moon, Switchback's trail on a dark
+  ground, and a dark face for Plain. The size, the words, the ribbon and the icon stay the same. A README can name
+  it in a `<picture>` whose `<source>` has `media="(prefers-color-scheme: dark)"`, with the light card as the image
+  every other reader sees.
 
-An absent or unrecognised choice takes its default, Summit for the style and a visible rank for the number. This
-also applies to cards already in READMEs. If a key appears twice, its first value counts.
+An absent or unrecognised choice takes its default, Summit for the style, a visible rank for the number, and the
+light card for the theme. This also applies to cards already in READMEs, whose bytes a test holds as they were before
+there was a theme. If a key appears twice, its first value counts.
 
 The site's builder at `/readme-card/?repo=<owner>/<name>` writes a snippet that names both addresses. An owner
 pastes it once and never has to change it (rising-repos-site#333). Neither address is renamed or taken away, since
@@ -488,9 +493,12 @@ Rising Sans 500 face as data. The two cards with a date also carry Rising Sans 4
 byte-for-byte copies of the site's `sitebuild/fonts/` files. They hold every letter the card writes.
 `fonts/OFL.txt` is the SIL Open Font License that travels with them.
 
-`src/summit.svg` and `src/switchback.svg` hold the two landscapes. `src/card.rs` draws the ribbon, fits the
-figures to it and sets the words in colours chosen for each background. All three styles use a white arrow on
-`#165941`. When the site's faces change, copy the two files here again and check the figures still fit the ribbon.
+`src/summit.svg` and `src/switchback.svg` hold the two landscapes, and `src/summit-dark.svg` and
+`src/switchback-dark.svg` the same two for a dark page. `src/card.rs` draws the ribbon, fits
+the figures to it and sets the words in colours chosen for each background. A test holds each word on a dark card to
+a contrast of 4.5 to 1 with all that is drawn behind it. Every card uses a white arrow on `#165941`. When the site's
+faces change, copy the two files here again, check the figures still fit the ribbon, and take the light cards'
+lengths and hashes in `src/card.rs` again.
 
 GitHub serves a README's images through its own cache. On 29 November 2026 it served each card as an SVG, kept the
 hour that `Cache-Control` gives, and replaced the card's Content-Security-Policy with its own, which names no fonts;
