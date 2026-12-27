@@ -183,10 +183,10 @@ async fn serve(request: Request, env: Env, context: Context) -> Result<Response>
                     answer(render::repo_not_found(owner, name), MARKDOWN, 404, &[])
                 }
             },
-            Route::Badge { owner, name, style, show_rank } => {
+            Route::Badge { owner, name, style, theme, show_rank } => {
                 let drawn = search::find(list, owner, name)
                     .and_then(|repo| repo.history.best())
-                    .and_then(|(day, rank)| card::card(*style, show_rank.then_some(rank), day));
+                    .and_then(|(day, rank)| card::card(*style, *theme, show_rank.then_some(rank), day));
                 match drawn {
                     Some(svg) => {
                         answer(svg, SVG, 200, &[("Content-Security-Policy", CARD_POLICY), ("Cache-Control", CARD_CACHE)])
