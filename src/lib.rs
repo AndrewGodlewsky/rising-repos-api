@@ -212,15 +212,18 @@ fn now_ms() -> f64 {
 /// catalogue is asked for through its manifest first, and read in the parts it names (#34).
 async fn refresh(began: f64, store: Store, source: &'static str) {
     let fetched = if source == CATALOGUE_URL {
-        shards::fetch(get).await
+        // Copied, since no borrow of the cache is held across an await.
+        let held = store.with(|cache| cache.borrow().names().to_vec());
+        shards::fetch(get, &held).await
     } else {
         get(source.to_string()).await.and_then(|text| text.map(Fetched::Whole).ok_or_else(|| "it answered 404".into()))
     };
     store.with(|cache| {
         let mut cache = cache.borrow_mut();
         match fetched {
-            Ok(Fetched::Parts(parts)) => {
-                if let Err(error) = cache.accept_parts(parts, began) {
+            Ok(Fetched::Unchanged) => cache.unchanged(began),
+            Ok(Fetched::Parts(names, parts)) => {
+                if let Err(error) = cache.accept_named(names, parts, began) {
                     console_error!("the catalogue's parts were not used: {error}");
                 }
             }

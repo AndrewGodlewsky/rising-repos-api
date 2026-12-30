@@ -78,15 +78,28 @@ fn safe(path: &str) -> bool {
 pub enum Fetched {
     /// One text, as `/catalogue.tsv` and `/repos.tsv` are.
     Whole(String),
-    /// The parts the manifest named, in its order.
-    Parts(Vec<String>),
+    /// The parts the manifest named, in its order, and their texts.
+    Parts(Vec<String>, Vec<String>),
+    /// The manifest names the parts already held, so none was asked for.
+    Unchanged,
+}
+
+/// Whether a part's name ends in the hash of its content, as `part-01-6eaac8cf.tsv` does: the site puts the first eight
+/// hexadecimal digits of its SHA-256 there. Only such a name says that a part has not changed.
+fn hashed(path: &str) -> bool {
+    path.strip_suffix(".tsv").and_then(|name| name.rsplit_once('-')).is_some_and(|(_, hash)| {
+        hash.len() == 8 && hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
 }
 
 /// Ask the site for the catalogue with `get`, which gives an address's text, nothing when the site answers 404, or
 /// why it could not be read. The manifest is asked for first. When it is missing, `/catalogue.tsv` is read as before
 /// the manifest existed; when it is there, every part it names is asked for at once, and any part that fails, or a
 /// manifest that cannot be used, fails the whole fetch, so that the cache keeps the catalogue it holds.
-pub async fn fetch<F, R>(get: F) -> Result<Fetched, String>
+///
+/// `held` names the parts of the catalogue the cache holds. When the manifest names the same parts in the same order,
+/// and each name carries its content's hash, no part is asked for (#41).
+pub async fn fetch<F, R>(get: F, held: &[String]) -> Result<Fetched, String>
 where
     F: Fn(String) -> R,
     R: Future<Output = Result<Option<String>, String>>,
@@ -96,6 +109,9 @@ where
         return whole.map(Fetched::Whole).ok_or_else(|| format!("{CATALOGUE_URL}: it answered 404"));
     };
     let paths = manifest(&text).map_err(|error| format!("{MANIFEST_URL}: {error}"))?;
+    if paths == held && paths.iter().all(|path| hashed(path)) {
+        return Ok(Fetched::Unchanged);
+    }
     let parts = futures_util::future::try_join_all(paths.iter().map(|path| {
         let part = get(url(path));
         async move {
@@ -104,12 +120,34 @@ where
         }
     }))
     .await?;
-    Ok(Fetched::Parts(parts))
+    Ok(Fetched::Parts(paths, parts))
 }
 
 /// The address of a path that `manifest` accepted.
 pub fn url(path: &str) -> String {
     format!("{SITE}{path}")
+}
+
+/// Compare the parts against the validated catalogue without allocating another joined copy (#41). Each part
+/// must have the same two header lines and end on a row boundary. Any other spelling goes through `read`.
+pub fn unchanged(list: &List, parts: &[String]) -> bool {
+    if !list.ids_checked || parts.is_empty() {
+        return false;
+    }
+    let Some((end, _)) = list.text().match_indices('\n').nth(1) else { return false };
+    let (opening, mut rest) = list.text().split_at(end + 1);
+    for part in parts {
+        let Some(body) = part.strip_prefix(opening) else { return false };
+        let Some(after) = rest.strip_prefix(body) else { return false };
+        rest = if body.is_empty() || body.ends_with('\n') {
+            after
+        } else if let Some(next) = after.strip_prefix('\n') {
+            next
+        } else {
+            return false;
+        };
+    }
+    rest.is_empty()
 }
 
 /// The catalogue in `parts`, in the manifest's order, read as one, in the format the first part says. A part that is not
@@ -327,6 +365,12 @@ pub mod tests {
     /// Fetch the catalogue from a site that answers `pages`, and 404 for any other address, returning what was fetched
     /// and every address asked for.
     fn fetch_from(pages: &[(&str, Result<&str, &str>)]) -> (Result<Fetched, String>, Vec<String>) {
+        fetch_holding(pages, &[])
+    }
+
+    /// As `fetch_from`, for a cache that holds the parts named in `held`.
+    fn fetch_holding(pages: &[(&str, Result<&str, &str>)], held: &[&str]) -> (Result<Fetched, String>, Vec<String>) {
+        let held: Vec<String> = held.iter().map(|name| name.to_string()).collect();
         let pages: HashMap<String, Result<String, String>> = pages
             .iter()
             .map(|(url, page)| (url.to_string(), page.map(str::to_string).map_err(str::to_string)))
@@ -335,7 +379,7 @@ pub mod tests {
         let got = now(fetch(|url: String| {
             asked.borrow_mut().push(url.clone());
             std::future::ready(pages.get(&url).cloned().map_or(Ok(None), |page| page.map(Some)))
-        }));
+        }, &held));
         (got, asked.into_inner())
     }
 
@@ -360,8 +404,43 @@ pub mod tests {
         let site =
             [(MANIFEST_URL, Ok(BOTH)), (ONE, Ok(one.as_str())), (TWO, Ok(two.as_str())), (CATALOGUE_URL, Ok("old"))];
         let (got, asked) = fetch_from(&site);
-        assert_eq!(got, Ok(Fetched::Parts(vec![one.clone(), two.clone()])));
+        assert_eq!(got, Ok(Fetched::Parts(
+            vec!["/catalogue/part-01.tsv".into(), "/catalogue/part-02.tsv".into()],
+            vec![one.clone(), two.clone()],
+        )));
         assert_eq!(asked, [MANIFEST_URL, ONE, TWO]);
+    }
+
+    #[test]
+    fn parts_are_skipped_only_when_the_manifest_names_the_same_content_in_the_same_order() {
+        let (a, b, c) = ("/catalogue/part-01-0a1b2c3d.tsv", "/catalogue/part-02-99887766.tsv", "/catalogue/part-02-99887767.tsv");
+        let manifest = |parts: &[&str]| serde_json::json!({"format": 4, "parts": parts}).to_string();
+        let asked = |named: &[&str], held: &[&str]| {
+            let (text, urls) = (manifest(named), [a, b, c].map(url));
+            let mut site: Vec<(&str, Result<&str, &str>)> = urls.iter().map(|url| (url.as_str(), Ok("x"))).collect();
+            site.push((MANIFEST_URL, Ok(&text)));
+            let (got, asked) = fetch_holding(&site, held);
+            (got.unwrap() == Fetched::Unchanged, asked.len())
+        };
+        assert_eq!(asked(&[a, b], &[a, b]), (true, 1), "only the manifest is asked for");
+        assert_eq!(asked(&[a, c], &[a, b]), (false, 3), "one part changed");
+        assert_eq!(asked(&[b, a], &[a, b]), (false, 3), "another order");
+        assert_eq!(asked(&[a], &[a, b]), (false, 2), "a part was dropped");
+        assert_eq!(asked(&[a, b], &[a]), (false, 3), "a part was added");
+        assert_eq!(asked(&[a, b], &[]), (false, 3), "nothing is held");
+        // A name without a hash can hold new content, so its part is read every time.
+        let site = [(MANIFEST_URL, Ok(BOTH)), (ONE, Ok("x")), (TWO, Ok("y"))];
+        let (got, asked) = fetch_holding(&site, &["/catalogue/part-01.tsv", "/catalogue/part-02.tsv"]);
+        assert_ne!(got, Ok(Fetched::Unchanged));
+        assert_eq!(asked.len(), 3);
+    }
+
+    #[test]
+    fn a_name_carries_a_hash_only_as_the_site_writes_one() {
+        assert!(hashed("/catalogue/part-01-6eaac8cf.tsv"));
+        for name in ["part-01", "part-01-6eaac8c", "part-01-6eaac8cff", "part-01-6EAAC8CF", "part-01-6eaac8cg", "6eaac8cf"] {
+            assert!(!hashed(&format!("/catalogue/{name}.tsv")), "{name}");
+        }
     }
 
     #[test]
