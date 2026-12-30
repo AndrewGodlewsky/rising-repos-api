@@ -264,7 +264,7 @@ pub struct Detail {
 
 /// A JSON array of strings, which may also be written as nothing.
 fn strings(field: &str, name: &str) -> Result<Vec<String>, String> {
-    if field.is_empty() {
+    if field.is_empty() || field == "[]" {
         return Ok(Vec::new());
     }
     serde_json::from_str(field).map_err(|_| format!("{name} is not a JSON array of strings"))
@@ -295,10 +295,15 @@ impl Detail {
         } else {
             (rest, "", "")
         };
-        let fields: Vec<_> = details.split('\t').collect();
-        let [id, headline, groups, license, pushed, gained, forks, summary] = fields.as_slice() else {
+        let mut pieces = details.split('\t');
+        let mut fields = [""; 8];
+        for field in &mut fields {
+            *field = pieces.next().ok_or("incomplete catalogue row")?;
+        }
+        if pieces.next().is_some() {
             return Err("incomplete catalogue row".into());
-        };
+        }
+        let [id, headline, groups, license, pushed, gained, forks, summary] = fields;
         let [source, archived, readme_language, kind, platforms, alternatives, phrases, how] = enriched;
         let established = match source {
             "established" => true,
@@ -308,7 +313,14 @@ impl Detail {
         };
         let topics: Vec<String> = serde_json::from_str(groups).map_err(|_| "invalid topic names")?;
         // Lowercased, so that a facet counts `Linux` and `linux` as one platform.
-        let platforms = strings(platforms, "platforms")?.iter().map(|p| lowercase(p)).collect();
+        let mut platforms = strings(platforms, "platforms")?;
+        for platform in &mut platforms {
+            if platform.is_ascii() {
+                platform.make_ascii_lowercase();
+            } else {
+                *platform = lowercase(platform);
+            }
+        }
         let alternatives = strings(alternatives, "alternatives_to")?;
         let [integrates, built] = [adopted[3], adopted[4]];
         // Where a piece of `rest` is in the list's text. An older format's missing column is empty and no piece of
@@ -321,21 +333,27 @@ impl Detail {
             at..at + piece.len()
         };
         let adoption = Reader { unread }.adoption(adopted)?;
-        let mut words = format!(
-            "{headline}\t{}\t{summary}\t{}\t{}\t{how}",
-            topics.join(" "),
-            alternatives.join(" "),
-            strings(phrases, "search_phrases")?.join(" ")
-        );
-        if format >= 4 {
-            for (names, column) in [(integrates, "integrates_with"), (built, "built_on")] {
-                words.push('\t');
-                words.push_str(&strings(names, column)?.join(" "));
+        // Reserve the whole row once, then lowercase each field directly into its place (#41). A single
+        // non-ASCII field no longer makes every other field take the Unicode path.
+        let searchable: [&str; 8] = [
+            headline,
+            &topics.join(" "),
+            summary,
+            &alternatives.join(" "),
+            &strings(phrases, "search_phrases")?.join(" "),
+            how,
+            &strings(integrates, "integrates_with")?.join(" "),
+            &strings(built, "built_on")?.join(" "),
+        ];
+        let searchable = &searchable[..if format >= 4 { 8 } else { 6 }];
+        let size = searchable.iter().map(|field| field.len()).sum::<usize>() + searchable.len() - 1;
+        let mut keywords = String::with_capacity(size);
+        for (i, field) in searchable.iter().enumerate() {
+            if i != 0 {
+                keywords.push('\t');
             }
+            lowercase_onto(&mut keywords, field);
         }
-        // Lowercased once it is whole, into a string of its own length: one that grew would hold twice what it needs,
-        // which over the whole catalogue is 17 MB of the isolate's 128.
-        let keywords = lowercase(&words);
         let headline_at = start + id.len() + 1;
         let end = start + details.len();
         let created_at = end + 1;
@@ -384,6 +402,8 @@ pub struct List {
     pub format: u8,
     /// Values of format 4 that this service does not know and left out, as `ai_clients some-new-editor`, for the log.
     pub unread: Vec<String>,
+    /// Only a catalogue read with the duplicate check can stand in for another set of parts (#34, #41).
+    pub ids_checked: bool,
     text: String,
     /// Each repository's name and description, lowercased, one after another.
     lower: String,
@@ -595,12 +615,16 @@ impl List {
             let stars = || if a.on_board { std::cmp::Ordering::Equal } else { b.stars.cmp(&a.stars) };
             b.day.cmp(&a.day).then(a.last_rank.cmp(&b.last_rank)).then_with(stars)
         });
-        Ok(List { format, unread, text, lower, rows, days, index: Default::default() })
+        Ok(List { format, unread, ids_checked: unique, text, lower, rows, days, index: Default::default() })
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
     }
 
     #[cfg(test)]
-    pub fn text(&self) -> &str {
-        &self.text
+    pub fn has_index(&self) -> bool {
+        self.index.get().is_some()
     }
 
     /// The text the list was read from, giving up what was read from it.
@@ -1002,6 +1026,27 @@ mod tests {
         assert_eq!((board.how, board.summary, detail.kind), ("Reads a YAML file.", "Runs builds.", Some("cli")));
         assert_eq!(named(&list, "e/staple").detail.unwrap().adoption, Adoption::default(), "an older summary leaves them empty");
         assert!(list.unread.is_empty());
+    }
+
+    #[test]
+    fn empty_and_unicode_fields_keep_their_places_in_the_search_text() {
+        let row = BOARD.replace("Fast build runner", "İSTANBUL ΣΣ")
+            .replace("macOS", "ÜNIX")
+            .replace(r#"["Dev > Build"]"#, "[]")
+            .replace(r#"["task runner"]"#, r#"["One","Two"]"#);
+        let mut columns = FULL;
+        columns[3] = "[]";
+        let list = parse(&format!("{V4}{}", adopting(&row, columns))).unwrap();
+        let detail = named(&list, "a/board").detail.unwrap();
+        assert_eq!(detail.platforms, ["linux", "ünix"]);
+        assert_eq!(detail.keywords, "i\u{307}stanbul σσ\t\truns builds.\tmake\tone two\treads a yaml file.\t\tffmpeg");
+    }
+
+    #[test]
+    fn a_catalogue_row_still_requires_exactly_eight_detail_fields() {
+        for row in [BOARD.replace("\tRuns builds.", ""), BOARD.replace("Runs builds.", "Runs builds.\textra")] {
+            assert_eq!(line_of(parse(&format!("{V3}{row}"))), 3);
+        }
     }
 
     #[test]

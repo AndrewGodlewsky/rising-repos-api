@@ -58,7 +58,14 @@ The [service index](https://risingrepos.com/api/) links to examples and the
 search and README cards still read the small list. A separate cache reads
 the catalogue from the same site on demand, in the parts that
 `/catalogue/index.json` names or, while that answers 404, as `/catalogue.tsv`
-(#34). Both refresh after ten minutes.
+(#34). Both refresh after ten minutes. When the fetched text still matches,
+the Worker keeps the parsed rows and the search index it has already built
+(#41). It compares parts in order against the previous catalogue without
+joining a second copy. The first switch from a single file to parts still
+checks for duplicate GitHub IDs. When the manifest names the parts already
+held, and each name carries the hash of its content, the Worker does not ask
+for the parts at all. A Worker's first read, and the memory needed to replace
+changed data, remain.
 The catalogue adds GitHub IDs, board facts, generated README text and topic
 paths (rising-repos-site#505 to #510). A numeric profile link survives a rename.
 Every answer but the service index and the OpenAPI description sends
@@ -476,6 +483,16 @@ Before this change the live format 3 catalogue held 57.9 MB and peaked at
 search phrases and the two lists of products are kept as places in the
 text, and read as strings only for an answer that shows them. Workers allow
 128 MB an isolate, JavaScript and the board list included.
+
+These measurements predate the changes for #41. The parser now writes
+the lowercased search fields into one buffer per repository. The index
+reserves the space for the word filters up front and reads ordinary words
+without splitting them again. A search that only counts a repository
+for word frequency skips scoring it. To measure the effect, compare the
+same catalogue and queries on both revisions. Record the initial parse,
+first search, spelling correction, warm searches and refreshes separately.
+Check the WebAssembly memory size alongside the heap in use. The memory
+can stay large after the allocations that grew it have been freed.
 
 ## Connecting an MCP client
 

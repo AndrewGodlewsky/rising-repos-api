@@ -414,8 +414,8 @@ impl<'q> Matcher<'q> {
         &self.concepts[c].terms[t]
     }
 
-    /// Match every concept against a repository's fields. With `presence`, stop once every concept has matched: the
-    /// caller only counts repositories.
+    /// Match every concept against a repository's fields. With `presence`, the caller only needs the mask
+    /// to count repositories, so skip scoring and stop once every concept has matched.
     pub fn profile(&self, text: &[&str; FIELDS], avg: &[f32; FIELDS], presence: bool) -> Profile {
         let n = self.concepts.len();
         let full = ((1u32 << n) - 1) as u16;
@@ -423,7 +423,10 @@ impl<'q> Matcher<'q> {
         let mut strongest = [0f32; CONCEPTS];
         let mut counts = [0u32; CONCEPTS * TERMS];
         for (f, field) in text.iter().enumerate() {
-            counts.fill(0);
+            if field.is_empty() {
+                continue;
+            }
+            counts[..self.terms.len()].fill(0);
             let bytes = field.as_bytes();
             let name = f == 0;
             word_starts(field, name, |at, start| {
@@ -454,8 +457,11 @@ impl<'q> Matcher<'q> {
                 if f >= PLUGS && self.concepts[c].replaced {
                     continue;
                 }
-                let term = self.term(g);
                 found.mask |= 1 << c;
+                if presence {
+                    continue;
+                }
+                let term = self.term(g);
                 found.tf[c] += WEIGHT[f] * term.weight * k as f32 / norm;
                 let strength = WEIGHT[f] * term.weight;
                 if strength > strongest[c] {
@@ -551,7 +557,7 @@ impl Index {
         let mut joined: HashMap<&str, (u32, u32), Fast> = HashMap::default();
         let mut total = [0f64; FIELDS];
         let mut documents = 0u32;
-        let mut blooms = Vec::new();
+        let mut blooms = Vec::with_capacity(list.len() * LANES);
         for repo in list.repos() {
             let at = blooms.len();
             blooms.resize(at + LANES, 0u64);
@@ -585,20 +591,23 @@ impl Index {
                 });
             }
         }
-        let mut compounds: HashMap<Box<str>, (Box<str>, u32), Fast> = HashMap::default();
+        let mut compounds: HashMap<Box<str>, (&str, u32), Fast> = HashMap::default();
         for (compound, (df, _)) in joined {
-            let key = squash(compound);
-            let lettered =
-                compound.split(['-', '.', '_']).filter(|p| p.bytes().any(|b| b.is_ascii_alphabetic())).count();
-            if df < 2 || key.len() < 4 || lettered < 2 {
+            if df < 2 {
                 continue;
             }
-            let entry = compounds.entry(key.into()).or_insert((compound.into(), 0));
-            if df > entry.1 || (df == entry.1 && *compound < *entry.0) {
-                *entry = (compound.into(), df);
+            let key = squash(compound);
+            let lettered =
+                compound.split(['-', '.', '_']).filter(|p| p.bytes().any(|b| b.is_ascii_alphabetic())).take(2).count();
+            if key.len() < 4 || lettered < 2 {
+                continue;
+            }
+            let entry = compounds.entry(key.into()).or_insert((compound, df));
+            if df > entry.1 || (df == entry.1 && compound < entry.0) {
+                *entry = (compound, df);
             }
         }
-        let compounds = compounds.into_iter().map(|(k, (v, _))| (k, v)).collect();
+        let compounds = compounds.into_iter().map(|(k, (v, _))| (k, v.into())).collect();
         let avg = total.map(|sum| if documents == 0 { 1.0 } else { (sum / documents as f64) as f32 });
         let documents = documents as usize;
         Index { compounds, blooms, avg, documents, vocabulary: OnceCell::new() }
@@ -719,11 +728,23 @@ fn spans<'a>(text: &'a str, mut found: impl FnMut(&'a str, bool, bool)) {
             continue;
         }
         let start = at;
-        while at < bytes.len() && (bytes[at].is_ascii_alphanumeric() || joiner(bytes[at])) {
+        let mut joined = false;
+        while at < bytes.len() {
+            if !bytes[at].is_ascii_alphanumeric() {
+                if !joiner(bytes[at]) {
+                    break;
+                }
+                joined = true;
+            }
             at += 1;
         }
         let clean = !((start > 0 && bytes[start - 1] >= 0x80) || (at < bytes.len() && bytes[at] >= 0x80));
         let mut span = &text[start..at];
+        // An ordinary word already has both boundaries. Only a joined span needs a second scan (#41).
+        if !joined {
+            found(span, false, clean);
+            continue;
+        }
         while span.ends_with(['-', '.', '_']) {
             span = &span[..span.len() - 1];
         }
@@ -801,6 +822,51 @@ mod tests {
         starts.clear();
         word_starts("a/win11", true, |at, start| starts.push((at, start)));
         assert_eq!(starts, [(0, true), (2, true), (3, false), (4, false), (5, false), (6, false)]);
+    }
+
+    #[test]
+    fn counting_and_ranking_agree_across_empty_fields_and_product_mentions() {
+        let concepts = ["api", "linux", "docker"].map(|word| Concept {
+            word: word.into(),
+            terms: vec![Term::new(word, 1.0, Kind::Word)],
+            required: false,
+            replaced: word == "docker",
+        });
+        let matcher = Matcher::new(&concepts);
+        let mut text = [""; FIELDS];
+        text[0] = "tools/api";
+        text[PLUGS] = "linux docker";
+        let counted = matcher.profile(&text, &[1.0; FIELDS], true);
+        let ranked = matcher.profile(&text, &[1.0; FIELDS], false);
+        assert_eq!(counted.mask, 0b011);
+        assert_eq!(ranked.mask, counted.mask);
+        assert_eq!(ranked.explain(&concepts).1, ["docker"]);
+        assert!(ranked.score(&[1.0; 3]) > 0.0);
+    }
+
+    #[test]
+    fn plain_words_and_compounds_keep_their_boundaries_beside_other_scripts() {
+        let mut seen = vec![];
+        spans("rust étool ai中 beta. self-hosted", |t, c, clean| seen.push((t, c, clean)));
+        assert_eq!(seen, [
+            ("rust", false, true), ("tool", false, false), ("ai", false, false), ("beta", false, true),
+            ("self", false, true), ("hosted", false, true), ("self-hosted", true, true),
+        ]);
+    }
+
+    #[test]
+    fn compounds_count_distinct_repositories_and_break_ties_by_spelling() {
+        use crate::shards::tests::{board, part};
+        let row = |id, text: &str| board(&format!("a/tool{id}"), id, "2026-11-26", 1).replace("A tool.", text);
+        let list = List::parse(part(&[
+            row(1, "single-use single-use self.hosted run-time run.time"),
+            row(2, "self.hosted self-hosted run-time run.time"),
+            row(3, "self-hosted run.time"),
+        ])).unwrap();
+        let words = &list.index().compounds;
+        assert!(!words.contains_key("singleuse"));
+        assert_eq!(&*words["selfhosted"], "self-hosted");
+        assert_eq!(&*words["runtime"], "run.time");
     }
 
     #[test]
