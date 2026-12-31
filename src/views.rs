@@ -361,6 +361,10 @@ pub fn render(path: &str, q: &Query, data: &Value) -> (String, &'static str) {
         if data["relaxed"] == true {
             p.line("p", "Partial matches only. No repository matched every term. Each result lists what was missing.");
         }
+        if let Some(url) = data["about_results"]["with_summaries"].as_str() {
+            let full = p.link("this search with both in each result", url);
+            p.line("p", &format!("Open a repository name for what it does and how it works, from its README, when available, with its licence and board history. Or see {full}, ten a page."));
+        }
         p.guide(data);
         p.line(
             "p",
@@ -387,7 +391,10 @@ pub fn render(path: &str, q: &Query, data: &Value) -> (String, &'static str) {
             p.line("p", "No results on this page. Try fewer words or clear a filter.");
             p.line("p", crate::render::GUIDE);
         } else if path == "discover" {
-            p.line("p", "Open a repository name for its board history and README summary, when available. A topic alone does not confirm a feature.");
+            if data["about_results"].is_null() {
+                p.line("p", "Open a repository name for its board history.");
+            }
+            p.line("p", "A topic alone does not confirm a feature.");
         }
         let mut track = "";
         for row in items(&data["results"]) {

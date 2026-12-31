@@ -10,7 +10,7 @@ const REPO: &str = "A repository as owner/name or numeric GitHub ID.";
 const TOOLS: [(&str, &str, &str); 6] = [
     (
         "search_repositories",
-        "Search the archive by task, topic, language, form factor, platform, the product a project replaces, or what kind of AI add-on it is, which AI client it works with, what it requires, whether it runs locally and its maturity. Each result says whether it was on a board (source, on_board) and carries caveats read from the catalogue. Check relaxed for partial results and omitted for missing terms; follow guide links to narrow or widen. detail=full adds summaries inline; view=tracks sets established projects beside rising ones.",
+        "Search the archive by task, topic, language, form factor, platform, the product a project replaces, or what kind of AI add-on it is, which AI client it works with, what it requires, whether it runs locally and its maturity. Each result says whether it was on a board (source, on_board) and carries caveats read from the catalogue. Check relaxed for partial results and omitted for missing terms; follow guide links to narrow or widen. detail=full adds what each project does and how it works, from its README; view=tracks sets established projects beside rising ones.",
         "q topic lang since page mode order scope kind platform alternative_to ai_addon ai_clients requirements data_locality maturity detail view",
     ),
     (
@@ -20,7 +20,7 @@ const TOOLS: [(&str, &str, &str); 6] = [
     ),
     (
         "get_repository",
-        "Read a profile, dated facts, caveats, generated summary, topics and sources. An established project has no board history.",
+        "Read what a project does and how it works, both generated from its README, with its licence, dated facts, caveats, topics and sources. An established project has no board history.",
         "repository",
     ),
     (
@@ -29,7 +29,7 @@ const TOOLS: [(&str, &str, &str); 6] = [
         "repository",
     ),
     ("find_similar_repositories", "Find up to ten other repositories sharing the most assigned topics.", "repository"),
-    ("compare_repositories", "Compare the last observations and best ranks of two to five repositories.", "repositories"),
+    ("compare_repositories", "Compare two to five repositories: what each does and how it works, both generated from its README, with last observations and best ranks.", "repositories"),
 ];
 
 fn tools() -> Value {

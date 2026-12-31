@@ -430,6 +430,14 @@ same search narrowed to each. Choices already selected, and a choice that
 every match shares, are left out. An empty or partial answer also links to
 the search without each of its words and each of its filters.
 
+A search that found something and does not have `detail=full` says where the
+rest is, since an agent that misses it reads each README on GitHub instead
+([rising-repos-site#832](https://github.com/AndrewGodlewsky/rising-repos-site/issues/832)).
+In JSON, `about_results` says that a result's `profile_url` gives what the
+project does and how it works, and its `with_summaries` is the same search with
+both in each result. It opens the answer, since an agent may be shown only the
+first part of a long one. Markdown and HTML say it before the guide's links.
+
 `detail=full` adds `generated_summary` (the catalogue's `what_it_is`),
 `generated_how`, `search_phrases`, the fields named above, `license`, `pushed_at`, `gained_1_day`
 and `recent_forks` to each result, ten a page, so that one call can be

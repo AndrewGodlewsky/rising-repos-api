@@ -1019,7 +1019,19 @@ fn full_detail_inlines_summaries_ten_a_page_and_compact_does_not() {
     assert_eq!(row["kind"], "cli");
     assert_eq!(row["platforms"], json!(["linux", "macos"]));
     assert_eq!(row["alternatives_to"], json!(["Make"]));
+    // The short answer says where the rest is, and the full one has it already (rising-repos-site#832).
+    let short = discover(&list, &query(&[("q", "build"), ("page", "1")]));
+    assert!(short["about_results"]["text"].as_str().unwrap().contains("how it works"));
+    assert!(short.to_string().starts_with(r#"{"about_results":"#), "it opens the answer, for a reader shown only its start");
+    assert_eq!(short["about_results"]["with_summaries"], "https://risingrepos.com/api/discover?q=build&detail=full");
+    for format in ["md", "html"] {
+        let page = views::render("discover", &query(&[("q", "build"), ("format", format)]), &short).0;
+        assert!(page.contains("what it does and how it works") && page.contains("detail=full"), "{page}");
+    }
     let full = discover(&list, &query(&[("q", "build"), ("detail", "full")]));
+    assert!(full.get("about_results").is_none());
+    let none = discover(&list, &query(&[("q", "zzqxqqv")]));
+    assert!(none.get("about_results").is_none());
     let row = find(&full, "b/cli-board");
     assert_eq!(row["generated_summary"], "Runs builds.");
     assert_eq!(row["generated_how"], "Reads a YAML file and runs each step in parallel.");

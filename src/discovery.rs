@@ -810,7 +810,22 @@ pub fn discover(list: &List, query: &Query) -> Value {
     }
     answer["relaxed"] = json!(relaxed);
     answer["notice"] = json!(NOTICE);
+    lead_on(&mut answer, query);
     answer
+}
+
+/// What a search's short results leave out and where it is, so that an agent choosing among them reads it here rather
+/// than taking each README from GitHub (rising-repos-site#832).
+pub const NEXT_STEP: &str = "Each result's profile_url gives what the project does and how it works, from its README, with its licence and board history. with_summaries is this search with both in each result, ten a page. A repository without a README summary says less.";
+
+/// Say where the summaries are, on a search that found something and does not hold them already.
+fn lead_on(answer: &mut Value, query: &Query) {
+    if param(query, "detail") != "full" && answer["results"].as_array().is_some_and(|found| !found.is_empty()) {
+        // Keys are written in the order of the alphabet, so this one opens the answer, before the guide's links. An
+        // agent that was shown only the first 2 KB of an answer read nothing but those links.
+        answer["about_results"] =
+            json!({"text":NEXT_STEP,"with_summaries":link("discover", &with(query, "detail", "full"), 1)});
+    }
 }
 
 /// The query with `key` set to `value`, or cleared when `value` is empty, back on its first page. A topic is added
@@ -954,6 +969,7 @@ fn tracks(list: &List, query: &Query) -> Value {
     answer["tracks"] = sides;
     answer["relaxed"] = json!(relaxed);
     answer["notice"] = json!(NOTICE);
+    lead_on(&mut answer, query);
     answer
 }
 
