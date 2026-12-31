@@ -17,6 +17,14 @@ pub const JSON: &str = "application/json; charset=utf-8";
 
 const SITE: &str = "https://risingrepos.com";
 
+/// Where an error or an empty answer leads an agent that came without the guide (rising-repos-site#826).
+pub const GUIDE: &str = "The guide for visiting agents is https://risingrepos.com/llms.txt.";
+
+/// An error in JSON: what went wrong, and where the guide is (rising-repos-site#826).
+pub fn error(message: &str) -> String {
+    format!(r#"{{"error":{},"documentation":"{SITE}/llms.txt"}}"#, json_string(message))
+}
+
 /// The fields of an answer's repository that its owner wrote, as the site's agent copy names them in its JSON.
 const OWNER_WRITTEN: &str = r#"["full_name","language","description"]"#;
 
@@ -65,6 +73,9 @@ pub fn search_answer(hits: &[Repo], query: &SearchQuery, base: &str) -> (String,
     body += &format!("\n{OWNER_LINE}\n\n");
     if page > pages {
         body += &format!("No repositories on this page: the last is page {pages}.\n");
+    }
+    if hits.is_empty() {
+        body += &format!("A search such as {SITE}/api/discover?q=pdf+extraction reads summaries and topics as well. {GUIDE}\n");
     }
     for repo in shown {
         body += &line(repo);
@@ -149,7 +160,7 @@ pub fn not_found() -> String {
          - {SITE}/api/mcp, for MCP clients, by JSON-RPC over POST: tools that search the archive, read the newest \
          board, read a repository's profile or its rank history, find similar repositories, and compare two to five\n\
          Search, repo, discover, topics and profiles take format=json, and discover, topics and profiles also take \
-         format=html. The guide for visiting agents is {SITE}/llms.txt.\n"
+         format=html. {GUIDE}\n"
     )
 }
 
@@ -165,7 +176,7 @@ pub fn not_loaded() -> String {
 pub fn repo_not_found(owner: &str, name: &str) -> String {
     format!(
         "No repository named {}/{} has been on a board. A repository is listed under the name it had on its last \
-         board, and a search finds it by a word of that name: {SITE}/api/search?q={}\n",
+         board, and a search finds it by a word of that name: {SITE}/api/search?q={}\n{GUIDE}\n",
         one_line(owner),
         one_line(name),
         encode(name),
@@ -527,5 +538,21 @@ mod tests {
         let missing = repo_not_found("someone", "nothing");
         assert!(missing.contains("someone/nothing"), "{missing}");
         assert!(missing.contains("https://risingrepos.com/api/search?q=nothing"), "{missing}");
+    }
+
+    #[test]
+    fn an_error_and_an_empty_answer_name_the_guide_for_agents() {
+        // An agent that guessed an address may never have asked for the guide (rising-repos-site#826).
+        const GUIDE_ADDRESS: &str = "https://risingrepos.com/llms.txt";
+        let failed: serde_json::Value = serde_json::from_str(&error("Repository not found in the archive.")).unwrap();
+        assert_eq!(failed["error"], "Repository not found in the archive.");
+        assert_eq!(failed["documentation"], GUIDE_ADDRESS);
+        assert!(repo_not_found("someone", "nothing").contains(GUIDE_ADDRESS));
+        let (empty, _) = search_answer(&[], &query(1, false), BASE);
+        assert!(empty.contains(GUIDE_ADDRESS), "{empty}");
+        let list = many(3);
+        let hits: Vec<Repo> = list.repos().collect();
+        let (found, _) = search_answer(&hits, &query(1, false), BASE);
+        assert!(!found.contains(GUIDE_ADDRESS), "{found}");
     }
 }

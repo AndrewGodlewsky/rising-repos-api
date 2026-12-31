@@ -1202,6 +1202,11 @@ fn a_broad_partial_or_empty_answer_opens_with_ways_to_narrow_or_widen_it() {
     let empty = discover(&list, &query(&[("q", "toolkit zzqx"), ("lang", "Go")]));
     assert_eq!(empty["total"], 0);
     assert_eq!(empty["guide"]["reason"], "zero");
+    // An empty answer names the guide for agents (rising-repos-site#826).
+    for format in ["md", "html"] {
+        let asked = vec![("format".to_string(), format.to_string())];
+        assert!(views::render("discover", &asked, &empty).0.contains("https://risingrepos.com/llms.txt"));
+    }
     assert_eq!(
         empty["guide"]["wider"],
         json!([

@@ -95,7 +95,7 @@ async fn serve(request: Request, env: Env, context: Context) -> Result<Response>
     let discovery = matches!(path, "discover" | "topics") || profile.is_some() || related.is_some() || rpc.is_some();
     let (store, source) = if discovery { (&CATALOGUE, CATALOGUE_URL) } else { (&CACHE, LIST_URL) };
     if discovery && url.query().unwrap_or("").len() > 2048 {
-        return answer("Query too long.".into(), MARKDOWN, 414, &[]);
+        return answer(format!("Query too long. {}\n", render::GUIDE), MARKDOWN, 414, &[]);
     }
     let query: Vec<(String, String)> =
         url.query_pairs().map(|(key, value)| (key.into_owned(), value.into_owned())).collect();
@@ -104,7 +104,7 @@ async fn serve(request: Request, env: Env, context: Context) -> Result<Response>
         return answer(render::not_found(), MARKDOWN, 404, &[]);
     }
     if discovery && !contract::valid(path, &query) {
-        return answer(r#"{"error":"Invalid filters. See https://risingrepos.com/api/"}"#.into(), render::JSON, 400, &[]);
+        return answer(render::error("Invalid filters. See https://risingrepos.com/api/ for the filters."), render::JSON, 400, &[]);
     }
     loop {
         let now = now_ms();
@@ -145,7 +145,7 @@ async fn serve(request: Request, env: Env, context: Context) -> Result<Response>
             if let Some(key) = related {
                 return match discovery::related(list, key) {
                     Some(data) => answer(data.to_string(), render::JSON, 200, &[]),
-                    None => answer(r#"{"error":"Repository not found in the archive."}"#.into(), render::JSON, 404, &[]),
+                    None => answer(render::error("Repository not found in the archive."), render::JSON, 404, &[]),
                 };
             }
             let data = match profile {
@@ -153,7 +153,7 @@ async fn serve(request: Request, env: Env, context: Context) -> Result<Response>
                     Some(data) => data,
                     None => {
                         event = Some(telemetry::missing("profile", key));
-                        return answer(r#"{"error":"Repository not found in the archive."}"#.into(), render::JSON, 404, &[]);
+                        return answer(render::error("Repository not found in the archive."), render::JSON, 404, &[]);
                     }
                 },
                 None if path == "topics" => discovery::topics(list, &query),
