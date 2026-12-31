@@ -125,6 +125,17 @@ fn a_subject_and_its_path_can_share_an_assignment_but_partial_text_cannot_waive_
     query.push(("since".into(), "1".into()));
     assert_eq!(discover(&list, &query)["total"], 0);
     assert_eq!(discover(&list, &[("topic".into(), String::new())])["total"], 3);
+
+    let mut missing = vec![("topic".into(), "Uncategorised".into())];
+    assert!(contract::valid("discover", &missing));
+    let only = discover(&list, &missing);
+    assert_eq!(only["total"], 1);
+    assert_eq!(only["results"][0]["repository"], "a/kit");
+    missing.push(("lang".into(), "Python".into()));
+    assert_eq!(discover(&list, &missing)["total"], 0);
+    missing.pop();
+    missing.push(("topic".into(), "Windows".into()));
+    assert_eq!(discover(&list, &missing)["total"], 0);
 }
 
 #[test]
