@@ -22,6 +22,10 @@ which is absent otherwise. The next page's address holds only the words read (#3
 An address under `/api/` that the service does not know answers 404 with every address it does, each path of the
 OpenAPI description and `/api/mcp` among them (#3).
 
+An error or an empty answer also names the guide for visiting agents, `/llms.txt`, since an agent that guessed an
+address may never have asked for it. An error in JSON gives it in `documentation`
+([rising-repos-site#826](https://github.com/AndrewGodlewsky/rising-repos-site/issues/826)).
+
 It also answers a README's card, which an owner pastes into their repository's README
 ([rising-repos-site#333](https://github.com/AndrewGodlewsky/rising-repos-site/issues/333)):
 

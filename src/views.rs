@@ -385,6 +385,7 @@ pub fn render(path: &str, q: &Query, data: &Value) -> (String, &'static str) {
         }
         if items(&data["results"]).next().is_none() {
             p.line("p", "No results on this page. Try fewer words or clear a filter.");
+            p.line("p", crate::render::GUIDE);
         } else if path == "discover" {
             p.line("p", "Open a repository name for its board history and README summary, when available. A topic alone does not confirm a feature.");
         }
