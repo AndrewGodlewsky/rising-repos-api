@@ -507,15 +507,18 @@ pub const BROAD: usize = 40;
 
 /// A repository must match every selected topic or subject before it can affect partial matches (#16).
 fn in_topics(repo: Repo, selected: &[&str]) -> bool {
-    selected.is_empty()
-        || repo.detail.is_some_and(|d| {
-            selected.iter().all(|topic| {
-                d.topics.iter().any(|t| {
-                    t.eq_ignore_ascii_case(topic)
-                        || t.split_once(" > ").is_some_and(|(domain, _)| domain.eq_ignore_ascii_case(topic))
-                })
+    selected.iter().all(|topic| {
+        // A missing assignment is a filter, never a shared interest for Related (rising-repos-site#840).
+        if topic.eq_ignore_ascii_case("Uncategorised") {
+            return repo.detail.is_none_or(|d| d.topics.is_empty());
+        }
+        repo.detail.is_some_and(|d| {
+            d.topics.iter().any(|t| {
+                t.eq_ignore_ascii_case(topic)
+                    || t.split_once(" > ").is_some_and(|(domain, _)| domain.eq_ignore_ascii_case(topic))
             })
         })
+    })
 }
 
 type Hits<'a> = Vec<(Evidence, Repo<'a>)>;

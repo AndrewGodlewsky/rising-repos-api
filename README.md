@@ -177,7 +177,11 @@ Add `format=json&graph=subjects` to `/api/discover` for subject counts, or
 `format=json&graph=topics` for full paths (#17). The optional `graph` counts
 distinct matching repositories across all result pages. A repository in
 two topics under one subject counts once for that subject. Repositories
-without topics still appear in ordinary results.
+without topics still appear in ordinary results. Use
+`topic=Uncategorised` to find only those repositories, with
+`scope=rising` to keep to the boards. This filter leaves the topic
+lists empty, so it never creates a connection between two repositories
+(rising-repos-site#840).
 
 Each node has a `topic` to append as another `topic` parameter and a `count`.
 The full path distinguishes labels shared by different subjects. Already
