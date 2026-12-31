@@ -17,6 +17,11 @@ Read public board data without a key or a script. Start with a question.
 - [OpenAPI 3.1 description](https://risingrepos.com/api/openapi.json)
 - [Board files and definitions](https://risingrepos.com/for-agents/)
 
+To choose a project, search, pick a few results and open each one's
+profile_url. The profile says what the project does and how it works, both
+generated from its README, so the README is only needed to install it or to
+check a claim. detail=full puts the same in the search's results, ten a page.
+
 Discovery searches names, descriptions, generated README summaries and topics.
 Use q for up to eight words in 100 characters, lang for one language, topic for
 a topic path or domain, since for the newest N board days with entries, and
